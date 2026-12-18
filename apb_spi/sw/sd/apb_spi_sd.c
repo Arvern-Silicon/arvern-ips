@@ -17,6 +17,7 @@
 #define SD_ACMD41_TRIES 2000u           /* ACMD41 until ready: about a second at 400 kHz */
 #define SD_BUSY_POLLS   64u             /* POLLs of 65536 bytes while the card is busy  */
 #define SD_TOKEN_POLLS  16u
+#define SD_READ_TRIES   3u              /* a read with a block's CRC-16 wrong: read again */
 
 #define TX8(sel, f)     APB_SPI_XFER(APB_SPI_KIND_TX,    8u, 1u, (f), (sel))
 #define RX8(sel, f)     APB_SPI_XFER(APB_SPI_KIND_RX,    8u, 1u, (f), (sel))
@@ -85,6 +86,28 @@ static apb_spi_sd_status_t poll_until(apb_spi_sd_t *sd, uint8_t mask, uint8_t va
     return APB_SPI_SD_ERR_TIMEOUT;
 }
 
+/* CRC-16-CCITT (x^16 + x^12 + x^5 + 1, from 0), the data blocks' CRC: a table of 256 */
+static uint16_t crc16_tab[256];
+
+static void crc16_init(void)
+{
+    for (uint32_t i = 0u; i < 256u; i++) {
+        uint32_t c = i << 8;
+        for (unsigned k = 0u; k < 8u; k++)
+            c = (c << 1) ^ ((c & 0x8000u) ? 0x1021u : 0u);
+        crc16_tab[i] = (uint16_t) c;
+    }
+}
+
+static uint16_t crc16_block(const uint32_t *buf)
+{
+    const uint8_t *p = (const uint8_t *) buf;
+    uint32_t c = 0u;
+    for (uint32_t i = 0u; i < 512u; i++)
+        c = ((c << 8) ^ crc16_tab[((c >> 8) ^ p[i]) & 0xFFu]) & 0xFFFFu;
+    return (uint16_t) c;
+}
+
 apb_spi_sd_status_t apb_spi_sd_init(apb_spi_sd_t *sd, apb_spi_t *spi, uint8_t cs,
                                     uint32_t pclk_hz, uint32_t data_hz, uint8_t rx_dly)
 {
@@ -97,6 +120,9 @@ apb_spi_sd_status_t apb_spi_sd_init(apb_spi_sd_t *sd, apb_spi_t *spi, uint8_t cs
     sd->cs         = cs;
     sd->block_addr = false;
     sd->data_hz    = data_hz;
+    sd->crc_retries = 0u;
+    if (crc16_tab[1] == 0u)
+        crc16_init();
 
     apb_spi_disable(spi);
     apb_spi_flush(spi, true, true);
@@ -151,33 +177,36 @@ apb_spi_sd_status_t apb_spi_sd_init(apb_spi_sd_t *sd, apb_spi_t *spi, uint8_t cs
     return APB_SPI_SD_OK;
 }
 
-/* One data block received: start token, 128 words, CRC (the select held) */
-static apb_spi_sd_status_t read_block(apb_spi_sd_t *sd, uint32_t *buf)
+/* One data block received: start token, 128 words, CRC-16 (the select held);
+ * *bad set when the CRC-16 is not that of the data */
+static apb_spi_sd_status_t read_block(apb_spi_sd_t *sd, uint32_t *buf, bool *bad)
 {
-    uint32_t tok = 0u;
+    uint32_t tok = 0u, crc = 0u;
     apb_spi_entry_t e[2];
     if (poll_until(sd, 0xFFu, 0xFFu, SD_TOKEN_POLLS, APB_SPI_HOLD, &tok) != APB_SPI_SD_OK)
         return APB_SPI_SD_ERR_TIMEOUT;
     if (tok != 0xFEu)
         return APB_SPI_SD_ERR_DATA;
     ent(&e[0], RX32(sd->cs, APB_SPI_HOLD), 127u, buf);
-    ent(&e[1], RX16(sd->cs, APB_SPI_HOLD), 0u, 0);
+    ent(&e[1], RX16(sd->cs, APB_SPI_HOLD), 0u, &crc);
     (void) apb_spi_run(sd->spi, e, 2u);
+    /* BSWAP: the first byte, the CRC's high one, in bits 7:0 */
+    if (crc16_block(buf) != (uint16_t) (((crc & 0xFFu) << 8) | ((crc >> 8) & 0xFFu)))
+        *bad = true;
     return APB_SPI_SD_OK;
 }
 
-apb_spi_sd_status_t apb_spi_sd_read(apb_spi_sd_t *sd, uint32_t block, uint32_t *buf, uint32_t count)
+/* One read command over count blocks; *bad set when a block's CRC-16 is wrong */
+static apb_spi_sd_status_t read_once(apb_spi_sd_t *sd, uint32_t block, uint32_t *buf, uint32_t count, bool *bad)
 {
     uint32_t r1 = 0u, b = 0u;
     apb_spi_entry_t e[8];
-    if (!sd || !buf || count == 0u)
-        return APB_SPI_SD_ERR_PARAM;
     uint32_t arg = sd->block_addr ? block : block * 512u;
 
     if (command(sd, (count == 1u) ? 17u : 18u, arg, 0xFFu, &r1, 0, 0, true) != APB_SPI_SD_OK || r1 != 0x00u)
         return fail(sd, APB_SPI_SD_ERR_CARD);
     for (uint32_t i = 0u; i < count; i++) {
-        apb_spi_sd_status_t st = read_block(sd, buf + 128u * i);
+        apb_spi_sd_status_t st = read_block(sd, buf + 128u * i, bad);
         if (st != APB_SPI_SD_OK)
             return fail(sd, st);
     }
@@ -195,6 +224,21 @@ apb_spi_sd_status_t apb_spi_sd_read(apb_spi_sd_t *sd, uint32_t block, uint32_t *
     ent(&e[1], TRAIL, 7u, 0);
     (void) apb_spi_run(sd->spi, e, 2u);
     return APB_SPI_SD_OK;
+}
+
+/* A block arriving with a wrong CRC-16 (a line error): the whole read again, up to SD_READ_TRIES */
+apb_spi_sd_status_t apb_spi_sd_read(apb_spi_sd_t *sd, uint32_t block, uint32_t *buf, uint32_t count)
+{
+    if (!sd || !buf || count == 0u)
+        return APB_SPI_SD_ERR_PARAM;
+    for (uint32_t t = 0u; t < SD_READ_TRIES; t++) {
+        bool bad = false;
+        apb_spi_sd_status_t st = read_once(sd, block, buf, count, &bad);
+        if (st != APB_SPI_SD_OK || !bad)
+            return st;
+        sd->crc_retries++;
+    }
+    return APB_SPI_SD_ERR_DATA;
 }
 
 /* One data block sent: token, 128 words, CRC, data response, busy (the select held) */

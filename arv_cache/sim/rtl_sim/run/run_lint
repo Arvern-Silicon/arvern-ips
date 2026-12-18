@@ -1,0 +1,17 @@
+#!/bin/bash
+#----------------------------------------------------------------------------
+# Lint the arv_cache RTL (both tops).
+#
+# Default:  lint arv_icache and arv_dcache with their parameter defaults.
+# -sweep :  run the parameterization sweep defined in bin/rtl_configs.py
+#           (each config on both tops, -G<PARAM>=<VAL> overrides, summary).
+#----------------------------------------------------------------------------
+
+if [ "$1" = "-sweep" ]; then
+    exec ../bin/run_lint_sweep.py
+fi
+
+../bin/flatten_filelist.py ../../../rtl/verilog/filelist.f submit_lint.f
+
+verilator --lint-only --top arv_icache -Wall -Wpedantic waivers.vlt -f submit_lint.f || exit 1
+verilator --lint-only --top arv_dcache -Wall -Wpedantic waivers.vlt -f submit_lint.f

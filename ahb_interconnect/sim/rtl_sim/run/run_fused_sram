@@ -1,9 +1,9 @@
 #!/bin/bash
 
-# Optional pass selector so run_all can log each arbitration mode separately
-# (parse_results scores a log by a single "PASSED" line, so the two passes
-# must not share one log). No argument runs both, as before.
-PASS_SEL="${1:-both}"
+# Optional pass selector (rr | fixb | both) so run_all can log each arbitration
+# mode separately (parse_results scores a log by a single "PASSED" line, so the
+# two passes must not share one log). No selector runs both.
+PASS_SEL="both"
 
 #----------------------------------------------------------------------------
 #          _    _           Family:    aRVern System IPs
@@ -25,16 +25,22 @@ SIMULATION_NODUMP=${SIMULATION_NODUMP:-0}
 
 SUBMITFILE=../../../bench/verilog/submit_fused_sram.f
 
-# ----- Parse arguments (currently only -seed N) ------------------------------
+# ----- Parse arguments: [rr|fixb|both] [-seed N], in any order ----------------
 seed=""
 while [[ $# -gt 0 ]]; do
     case "$1" in
+        rr|fixb|both)
+            PASS_SEL="$1"
+            shift
+            ;;
         -seed)
             seed="$2"
             shift 2
             ;;
         -h|--help)
-            echo "Usage: $(basename "$0") [-seed N]"
+            echo "Usage: $(basename "$0") [rr|fixb|both] [-seed N]"
+            echo "  rr|fixb    Run only the round-robin or the fixed-B-priority pass"
+            echo "             (default: both)."
             echo "  -seed N    Pin \$urandom seed for reproducibility."
             echo "             Without -seed, a fresh random seed is drawn"
             echo "             from /dev/urandom and printed at sim start."

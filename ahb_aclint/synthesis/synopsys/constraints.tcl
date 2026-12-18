@@ -242,6 +242,10 @@ if {$LF_SYNC_MODE} {
 # scan_mode_i is a test-mode constant: no functional path through it to time.
 set_false_path -from scan_mode_i
 
+# dbg_stoptime_i is a level from the core's clock, steady through a halt, and
+# enters the counter's clock through a two-flop synchroniser.
+set_false_path -from dbg_stoptime_i
+
 # THE RESET FALSE PATHS ARE CONDITIONAL ON THE RESET STYLE.
 #
 # With ASYNC_RST_EN=1 the resets drive asynchronous clear pins and there is

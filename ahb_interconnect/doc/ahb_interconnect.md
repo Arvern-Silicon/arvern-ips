@@ -4,7 +4,7 @@
 
 # AHB Interconnect
 
-*Parameterizable AHB-Lite multi-manager / multi-subordinate fabric in three
+*Parameterisable AHB-Lite multi-manager / multi-subordinate fabric in three
 variants, with a built-in ERROR responder for unmapped addresses.*
 
 ---
@@ -20,6 +20,7 @@ variants, with a built-in ERROR responder for unmapped addresses.*
   - [Generic fabric](#generic-fabric)
   - [High-performance fabric](#high-performance-fabric)
   - [Fused fabric](#fused-fabric)
+  - [Executable-manager split](#executable-manager-split)
   - [`hready` wiring](#hready-wiring)
   - [Address map](#address-map)
 - [Parameters](#parameters)
@@ -27,6 +28,7 @@ variants, with a built-in ERROR responder for unmapped addresses.*
   - [Generic](#generic)
   - [Hiperf](#hiperf)
   - [Fused](#fused)
+  - [Executable-manager split](#executable-manager-split-1)
 - [Integration requirements](#integration-requirements)
   - [Manager-supplied HMASTER bits](#manager-supplied-hmaster-bits)
 - [Architectural constraints](#architectural-constraints)
@@ -42,7 +44,7 @@ variants, with a built-in ERROR responder for unmapped addresses.*
   - [Test suite](#test-suite)
   - [Unit benches](#unit-benches)
 - [Synthesis](#synthesis)
-- [License](#license)
+- [Licence](#licence)
 
 ---
 
@@ -77,7 +79,7 @@ executable space; on fused it also answers an `m_x` write.
 ### Choosing a variant
 
 - **`generic`** — one shared bus, one transfer per cycle, the smallest
-  of the three. Right for a single CPU/DMA bus or for master mixes that
+  of the three. It suits a single CPU/DMA bus, or a mix of managers that
   rarely fetch and load/store at the same time.
 - **`hiperf`** — a Harvard-style pair of manager ports with separate
   executable (ROM, code RAM) and non-executable (peripherals, data RAM)
@@ -99,7 +101,10 @@ executable space; on fused it also answers an `m_x` write.
 does not fit the fused controller's single-port macro contract
 (executable flash with its own controller, ECC SRAM with side-channel
 pins, multi-port banks), or when the executable subsystem must stay a
-separate IP boundary.
+separate IP boundary. A single such memory next to the fused
+controllers, for instance an external-memory cache, can instead sit
+beside the fused fabric behind the
+[executable-manager split](#executable-manager-split).
 
 ### What differs between variants
 
@@ -133,7 +138,7 @@ this table is the index.
 | Level-2 channel | Hiperf only: the pair of `ahb_manager_if` instances (one fed by `m_x`, one by the non-executable bus) and the `ahb_arbiter_2m` in front of each executable subordinate. Internal to the fabric. |
 
 The AHB-Lite specification is
-[ARM IHI 0033](https://developer.arm.com/documentation/ihi0033/).
+ARM IHI 0033 (*AMBA 3 AHB-Lite Protocol Specification*).
 
 ---
 
@@ -149,6 +154,7 @@ The AHB-Lite specification is
 | `ahb_default_subordinate`  | Answers every NONSEQ/SEQ transfer with the AHB two-cycle ERROR (`hreadyout` low then high, `hresp = 1`, `hrdata = 0`). One per bus, selected when that bus's decoder one-hot is all zero; the fused executable-side instance is also selected by an `m_x` write. |
 | `ahb_arbiter_2m`           | Two-manager round-robin arbiter (one toggle-priority flop, reset to channel 0 = `m_x` first). Hiperf only, one per executable subordinate. |
 | `ahb_fused_rom_ctrl`, `ahb_fused_sram_ctrl` | Fused only: dual-port ROM / SRAM controllers with memory-macro pins on one side and two AHB ports on the other. |
+| `ahb_x_split`              | Optional, instantiated by the integrator in front of the fused fabric: splits the executable manager between the fabric's `m_x` port and one extra AHB subordinate ([Executable-manager split](#executable-manager-split)). |
 
 The generic fabric uses the first four; hiperf adds `ahb_arbiter_2m` and
 a second default subordinate; fused replaces the executable subordinates
@@ -267,11 +273,12 @@ For the same reason Port B never reads in a write's data phase: on such
 a controller only a Port-A read parks a write, and the Port-B
 forwarding described below is not used.
 
-A Port-B write whose data phase collides with a read **on either port**
-— the pause is port-agnostic, so a pipelined Port-B write→read triggers it
-too, unless Port B is registered — is held in a one-word buffer and written to the macro in the very next
-cycle, during which neither port is granted. So a write reaches the macro at
-most one cycle after its data phase whatever the traffic pattern. The port
+A Port-B write whose data phase collides with a read **on either port** is
+held in a one-word buffer and written to the macro in the very next cycle,
+during which neither port is granted. The pause is port-agnostic, so a
+pipelined Port-B write→read triggers it too, unless Port B is registered. A
+write therefore reaches the macro at most one cycle after its data phase,
+whatever the traffic pattern. The port
 that loses a contest in a write's data phase takes **two** wait states, not
 one: arbitration is masked during the write cycle, so the loser is not
 re-granted until the cycle after. That hold is what makes the one-cycle write
@@ -282,7 +289,7 @@ between a data write and a subsequent instruction fetch of the same
 word remains the CPU's job (FENCE.I).
 
 The non-executable managers' `hmaster` / `hprot` / `hauser` /
-`hmastlock` are not delivered to the fused controllers. Any per-master
+`hmastlock` are not delivered to the fused controllers. Any per-manager
 or privilege policy on executable memory — for example keeping a DMA or
 the debug system-bus access from writing code RAM — must be enforced
 upstream. The hiperf variant, by contrast, forwards these signals to
@@ -293,6 +300,49 @@ The controllers carry no memory-size parameter: `rom_addr_o` /
 the bits the macro needs. Both complete a read one cycle after the
 command and expect the macro to do the same (see the memory-macro
 contract under [Integration requirements](#integration-requirements)).
+
+### Executable-manager split
+
+The fused fabric's executable side holds only its ROM / SRAM
+controllers. `ahb_x_split` adds one AHB subordinate next to them: it
+sits between the executable manager and the fabric's `m_x` port, and
+sends each transfer either to the fabric or to that subordinate, as the
+integrator's decode `sel_i` chooses in the address phase. The
+subordinate takes its address and control from the manager's bus
+directly; the split drives its `hsel` and `hready`.
+
+A plain subordinate mux cannot do this: the `m_x` port is a manager
+port, without an `hready` input (its own `m_x_hready_o` is the
+executable side's bus `hready`), so it cannot see the other
+subordinate's wait states and would take the manager's next address
+phase while that subordinate still holds the bus. The split therefore:
+
+- presents IDLE to the fabric while the subordinate owns the data phase
+  (or is selected);
+- buffers a fabric transfer issued in the last cycle of a subordinate
+  data phase and presents it to the fabric one cycle later. The manager
+  sees one wait state; that transfer's data phase then runs as usual;
+- routes `hrdata` / `hready` / `hresp` back from the side that owns the
+  data phase.
+
+Only a subordinate transfer followed back-to-back by a fabric transfer
+pays the wait state. Fabric → subordinate is plain AHB (the subordinate
+takes its address phase on `s_hready_o`), and consecutive transfers on
+one side are unaffected.
+
+![ahb_x_split: buffered fabric transfer](img/x_split_buffered.svg)
+
+The subordinate's `hreadyout` reaches the manager's `m_hready_o`
+combinationally, as in any AHB fabric, but never the fabric: the
+fabric's inputs depend only on the manager's address phase, `sel_i` and
+the split's two flops. The manager's address and control reach the
+fabric through one 2:1 mux (the buffer).
+
+The split carries no write data: both of its sides are instruction
+fetch ports. `hwrite` is forwarded, so the fabric answers an `m_x` write
+with its usual ERROR; the subordinate must answer a write itself.
+`hauser`, `hprot`, `hburst` and `hmastlock` are forwarded (and buffered)
+to the fabric unchanged.
 
 ### `hready` wiring
 
@@ -366,6 +416,7 @@ symmetrically to its `s_*[i]` port group.
 | fused   | `M_NX_HMASTER_ID`, `M_NX_HMASTER_TAG` | all-zero | As hiperf. |
 | fused   | `FIXED_B_PRIO` | `0`     | Arbitration inside the fused controllers: `0` the port that lost the previous contest wins the next (Port A first after reset), `1` Port B (data) always wins. |
 | fused   | `X_SRAM_B_APH_REG` | `32'h0` | Bit *j*: SRAM controller *j* registers its Port-B (data) address phase — one wait state per data access, two when it loses the next cycle to Port A or to a parked write; the macro address off the decoder path ([Fused fabric](#fused-fabric)). |
+| split   | `HAUSER_W`, `ASYNC_RST_EN` | `1`, `1` | `ahb_x_split`: same as the fabric it sits in front of. |
 
 ---
 
@@ -438,11 +489,11 @@ side has two groups:
 
 > **HMASTER IDs are not manager indices here.** `4'h0` is reserved for the
 > executable manager, so by default non-executable manager *i* is reported as
-> **`i+1`** on `s_nx_hmaster_o`. A subordinate implementing the per-master policy
+> **`i+1`** on `s_nx_hmaster_o`. A subordinate implementing the per-manager policy
 > this document delegates to it (see *Architectural constraints*) must decode the
 > ID the fabric was built with (`i+1`, or `M_NX_HMASTER_ID`), not the manager
 > index; comparing against the index would apply the policy to the wrong
-> master. This also caps `NR_M` at 15 rather than 16. The fused fabric inherits
+> manager. This also caps `NR_M` at 15 rather than 16. The fused fabric inherits
 > the same scheme.
 
 Two decoders are needed, one over the whole address space and one over
@@ -486,6 +537,39 @@ unchanged; the `s_x_*` bundle is replaced by memory-macro pins:
 With `NR_S_X_ROM = 0` the `rom_*` ports keep a width of one slot:
 `rom_cen_o` is parked high, `rom_clk_o` and `rom_addr_o` are driven
 low, and `rom_dout_i` must be tied off.
+
+### Executable-manager split
+
+`ahb_x_split`, between the executable manager and the fused fabric's
+`m_x_*` port:
+
+| Direction | Port | Width | Description |
+|-----------|------|-------|-------------|
+| in        | `hclk_i`, `hresetn_i` | 1 | Clock and reset, as for the fabric |
+| out       | `hclk_en_o` | 1 | Clock-gate enable: high while a transfer is presented, the subordinate owns the data phase or a buffered transfer is pending |
+| in        | `sel_i` | 1 | The address phase on `m_*` decodes to the extra subordinate (integrator's decode of `m_haddr_i`) |
+| in        | `m_haddr_i`, `m_hauser_i`, `m_hburst_i`, `m_hmastlock_i`, `m_hprot_i`, `m_hsize_i`, `m_htrans_i`, `m_hwrite_i` | AHB | Executable manager, address and control |
+| out       | `m_hrdata_o`, `m_hready_o`, `m_hresp_o` | AHB | Executable manager, response |
+| out       | `f_haddr_o`, `f_hauser_o`, `f_hburst_o`, `f_hmastlock_o`, `f_hprot_o`, `f_hsize_o`, `f_htrans_o`, `f_hwrite_o` | AHB | To the fabric's `m_x_*` inputs (`m_x_hwdata_i` is tied off) |
+| in        | `f_hrdata_i`, `f_hready_i`, `f_hresp_i` | AHB | From the fabric's `m_x_hrdata_o`, `m_x_hready_o`, `m_x_hresp_o` |
+| out       | `s_hsel_o`, `s_hready_o` | 1 | To the extra subordinate's `hsel` and `hready`; its address and control are `m_*` |
+| in        | `s_hrdata_i`, `s_hreadyout_i`, `s_hresp_i` | AHB | From the extra subordinate |
+
+```verilog
+assign x_sel = (m_x_haddr[31:28] == 4'h4);               // the extra subordinate's range
+
+ahb_x_split #(.HAUSER_W(1), .ASYNC_RST_EN(1)) u_x_split (
+    .hclk_i(hclk), .hresetn_i(hresetn), .hclk_en_o(x_split_hclk_en),
+    .sel_i(x_sel),
+    .m_haddr_i(m_x_haddr), .m_hauser_i(m_x_hauser), .m_hburst_i(m_x_hburst), .m_hmastlock_i(m_x_hmastlock),
+    .m_hprot_i(m_x_hprot), .m_hsize_i(m_x_hsize), .m_htrans_i(m_x_htrans), .m_hwrite_i(m_x_hwrite),
+    .m_hrdata_o(m_x_hrdata), .m_hready_o(m_x_hready), .m_hresp_o(m_x_hresp),
+    .f_haddr_o(f_haddr), .f_hauser_o(f_hauser), .f_hburst_o(f_hburst), .f_hmastlock_o(f_hmastlock),
+    .f_hprot_o(f_hprot), .f_hsize_o(f_hsize), .f_htrans_o(f_htrans), .f_hwrite_o(f_hwrite),
+    .f_hrdata_i(f_hrdata), .f_hready_i(f_hready), .f_hresp_i(f_hresp),      // fabric m_x_*
+    .s_hsel_o(sub_hsel), .s_hready_o(sub_hready),
+    .s_hrdata_i(sub_hrdata), .s_hreadyout_i(sub_hreadyout), .s_hresp_i(sub_hresp));
+```
 
 ---
 
@@ -554,6 +638,14 @@ low, and `rom_dout_i` must be tied off.
   address (and write data) sampled on the rising edge of
   `rom_clk_o` / `sram_clk_o` while `*_cen_o` is low, read data valid
   during the following cycle, no wait states.
+
+- **Executable-manager split.** `sel_i` is the integrator's
+  combinational decode of `m_haddr_i`; it must be stable with the
+  address phase. The extra subordinate obeys Constraint #3 (`hreadyout`
+  and `hresp` independent of its AHB inputs in the same cycle): its
+  `hready` is its own `hreadyout` during its data phases. OR `hclk_en_o` into the clock-gate enable when the
+  fabric's clock is gated. The address ranges `sel_i` claims must not
+  also be decoded by `s_x_decoder_1hot_i`; the fabric sees IDLE for them.
 
 - **Misaligned accesses** are not checked; the fabric expects managers
   and subordinates to handle them (CPUs raise the alignment exception
@@ -650,6 +742,26 @@ of interest when extending the IP.
 In the waveforms, manager 0 is yellow, manager 1 orange, and cycles
 spent waiting for arbitration or in wait states are blue.
 
+<details>
+<summary>New to AHB-Lite? Two phases, one cycle apart</summary>
+
+Every AHB-Lite transfer has an *address phase*, one cycle in which the manager says where
+and what (`HADDR`, `HTRANS`, `HWRITE`), and a *data phase*, the next cycle, in which the
+data moves. The two overlap: while one transfer moves its data, the next one already
+presents its address, so a bus without delays completes one transfer per cycle. A slow
+subordinate stretches its data phase by holding `HREADY` low (wait states), and the next
+address phase waits with it. When two managers want the bus in the same cycle, the arbiter
+picks one; this fabric keeps the other's address phase and replays it, so nothing is lost.
+An address that no subordinate claims gets a two-cycle ERROR response.
+
+</details>
+
+![Animation of the generic fabric, cycle by cycle: three pipelined transfers with peripheral wait states, two managers requesting together, and an unmapped address answered by the default subordinate](anim/ahb_fabric.gif "interactive:ahb-fabric")
+
+*On the [documentation website](https://arvern-silicon.com/docs/ips/ahb_interconnect/) this figure is interactive: step through
+pipelined transfers, change the peripheral wait states and the arbiter's priority, and type
+an address to see which subordinate the example decoder selects.*
+
 ### Single read through the generic fabric
 
 Manager 0 reads subordinate 0 (`htrans = NONSEQ`, `haddr = 0x10`). The
@@ -716,16 +828,18 @@ waiver files, one per variant, live next to the run scripts:
 sim/rtl_sim/run/waivers_generic.vlt
 sim/rtl_sim/run/waivers_hiperf.vlt
 sim/rtl_sim/run/waivers_fused.vlt
+sim/rtl_sim/run/waivers_x_split.vlt
 ```
 
 `run_lint` applies them automatically; its parameter sweep is the list
 inside the script (every top at `NR_M = 1` and at its maximum, plus the
 ROM-less fused fabric, alone and with a registered Port B and synchronous
-reset, and a registered Port B with `FIXED_B_PRIO = 1`). VC Static waivers are under `lint/vc_static/`;
-that flow (`run_vclint`, see its README) sweeps the nine configurations
-of `sim/rtl_sim/bin/rtl_configs.py` — `generic` / `hiperf` / `fused` each
-at its defaults and with synchronous reset, plus `fused_norom`
-(`NR_S_X_ROM = 0`), `fused_breg` (`NR_S_X_ROM = 0`,
+reset, a registered Port B with `FIXED_B_PRIO = 1`, and `ahb_x_split` at
+`HAUSER_W = 4` and with synchronous reset). VC Static waivers are under `lint/vc_static/`;
+that flow (`run_vclint`, see its README) sweeps the eleven configurations
+of `sim/rtl_sim/bin/rtl_configs.py` — `generic` / `hiperf` / `fused` /
+`ahb_x_split` each at its defaults and with synchronous reset, plus
+`fused_norom` (`NR_S_X_ROM = 0`), `fused_breg` (`NR_S_X_ROM = 0`,
 `X_SRAM_B_APH_REG = 1`) and `fused_breg_fixb` (`X_SRAM_B_APH_REG = 1`,
 `FIXED_B_PRIO = 1`).
 
@@ -747,12 +861,14 @@ ahb_interconnect/
 │   ├── ahb_arbiter_2m.v             Two-manager arbiter (hiperf executable side)
 │   ├── ahb_fused_rom_ctrl.v         Dual-port ROM controller (fused)
 │   ├── ahb_fused_sram_ctrl.v        Dual-port SRAM controller (fused)
+│   ├── ahb_x_split.v                Executable-manager split (in front of the fused fabric)
 │   └── filelist.f                   RTL file list for simulation and synthesis
 ├── bench/verilog/
 │   ├── tb_ahb_interconnect.v        Fabric testbench, all three variants
 │   ├── tb_ahb_fused_rom_ctrl.v      Unit testbench, fused ROM controller
 │   ├── tb_ahb_fused_sram_ctrl.v     Unit testbench, fused SRAM controller
 │   ├── tb_ahb_default_subordinate.v Unit testbench, default subordinate
+│   ├── tb_ahb_x_split.v             Unit testbench, executable-manager split
 │   ├── submit*.f                    File lists for the testbenches
 │   ├── ahb_arbiter.v, ahb_decoder.v Reference external arbiter and decoder
 │   ├── ahb_waitstate_inserter.v     Subordinate-side wait-state injector
@@ -762,7 +878,7 @@ ahb_interconnect/
 │   └── mem_strobes.v, timescale.v
 ├── sim/rtl_sim/
 │   ├── src/                         One stimulus file per test
-│   ├── run/                         run, run_all, run_lint, run_fused_*, run_default_subordinate, waivers
+│   ├── run/                         run, run_all, run_lint, run_fused_*, run_default_subordinate, run_x_split, waivers
 │   └── bin/                         runsim, rtl_configs.py (parameter configurations), gen_rtl_params.py,
 │                                    flatten_filelist.py, parse_results, parse_summaries, vcd_window.py
 ├── lint/vc_static/                  VC Static lint flow: run_vclint, rules.tcl, waivers.tcl (see its README)
@@ -789,8 +905,8 @@ Simulation uses Icarus Verilog; lint uses Verilator (and VC Static,
 see `lint/vc_static/README.md`). One testbench,
 `bench/verilog/tb_ahb_interconnect.v`, serves all three variants; the
 variant, the wait-state injection and the arbiter model are selected by
-`runsim` flags. Three unit benches cover the default subordinate and the
-two fused controllers on their own.
+`runsim` flags. Four unit benches cover the default subordinate, the
+two fused controllers and the executable-manager split on their own.
 
 ### Bench structure
 
@@ -873,7 +989,7 @@ subordinate (`subordinate_error`).
   [Integration requirements](#integration-requirements)).
 - **`NR_S_X_ROM = 0` and `NR_S_X_SRAM = 2`.** The bench hard-codes one
   ROM and one SRAM controller. The ROM-less build is elaborated by the
-  lint sweeps only; two SRAM controllers are never built. Accepted: the
+  lint sweeps only; two SRAM controllers are never built. The gap is accepted: the
   bench's memory models are single, named instances and the failure
   mode of a mis-sliced pin vector would be tests passing against the
   wrong memory, so the cost of covering it is out of proportion to the
@@ -889,6 +1005,10 @@ subordinate (`subordinate_error`).
   side. On fused the executable-side controllers do not receive these
   signals at all, so there is nothing to observe (see
   [Fused fabric](#fused-fabric)).
+- **`ahb_x_split` with the fabric itself.** Its unit bench drives a
+  model of the fused fabric's `m_x` port (its `hready` is its own
+  `hreadyout`, IDLE gets a zero-wait OKAY), not the fabric; the pair is
+  exercised together in the integrating SoC's simulations.
 - **The parking arbiter** is run on the generic fabric only; the
   hiperf / fused non-executable side shares the same `ahb_manager_if`
   code path.
@@ -897,8 +1017,9 @@ subordinate (`subordinate_error`).
 
 ```bash
 cd sim/rtl_sim/run
-./run_lint        # Verilator on the three variants, then a parameter sweep:
-                  # every top at NR_M = 1 and at its maximum, and the ROM-less fused fabric
+./run_lint        # Verilator on the three variants and ahb_x_split, then a parameter sweep:
+                  # every top at NR_M = 1 and at its maximum, the ROM-less fused fabric,
+                  # ahb_x_split at HAUSER_W = 4 and with synchronous reset
 ```
 
 ### Simulation
@@ -913,24 +1034,30 @@ cd sim/rtl_sim/run
 ../bin/runsim arbiter_stress -arb_parked        # bench arbiter parks its grant on manager 0
 ../bin/runsim simple_rdwr -seed 12345           # replay a seed
 
-./run_all                                       # full regression, 130 runs
+./run_all                                       # full regression, 138 runs
 ./run_all 5                                     # five iterations, different seeds
 ./run_default_subordinate                       # unit bench, default subordinate
 ./run_fused_rom [rr|fixb]                       # unit bench, fused ROM controller
-./run_fused_sram [rr|fixb] [-seed N]            # unit bench, fused SRAM controller
+./run_fused_sram [rr|fixb|both] [-seed N]       # unit bench, fused SRAM controller
+./run_x_split [async|sync] [-seed N]            # unit bench, executable-manager split
 ```
 
 A run passes when its log ends with `SIMULATION PASSED`; `run_all`
 collects the results and a replay command per test under `log/`.
 
-`run_all` performs 130 runs: 125 fabric runs and the five unit-bench
+`run_all` performs 138 runs: 131 fabric runs and the seven unit-bench
 passes. The fabric runs cover most tests with and without wait states
-(`addr_walk`, `addr_walk_contended`, `default_subordinate_stress`,
-`fused_write_commit`, `fused_x_write`, `hprot_sweep` and `subordinate_error`
-without), the generic arbitration tests also with the parking arbiter,
-the fused tests (`fused_x_write` excepted) also with `FIXED_B_PRIO = 1`,
+(`addr_walk`, `addr_walk_contended`, `hprot_sweep`, `midrun_reset` and
+`subordinate_error` run without them only; `default_subordinate_stress`,
+`fused_write_commit` and `fused_x_write` get wait states only in the `-one_nx`
+fused runs), the generic arbitration tests also with the parking arbiter,
+seven fused tests (`simple_rdwr`, `pipelined_rdwr`, `pipelined_advanced`,
+`fused_arbiter`, `arbiter_stress`, `fused_write_commit`, `fused_rom_contest`)
+also with `FIXED_B_PRIO = 1`,
 the fused tests with the registered Port B (`X_SRAM_B_APH_REG`, a subset
 also with wait states and `FIXED_B_PRIO = 1`),
+a fused subset with a single non-executable manager (`-one_nx`, with and
+without wait states),
 and a subset of each variant with synchronous reset (`ASYNC_RST_EN = 0`),
 the registered Port B included.
 With the registered Port B the bench also checks every access to the
@@ -967,11 +1094,12 @@ toggle coverage (`sim/rtl_sim/run/cov/`, waivers in `waivers_cov.md`).
 
 ### Unit benches
 
-The three unit benches build their own top and are invoked directly.
+The four unit benches build their own top and are invoked directly.
 `run_fused_rom` and `run_fused_sram` run two passes, round-robin and
 `FIXED_B_PRIO = 1`, and take an optional `rr` / `fixb` selector to run
 one; `run_default_subordinate` has a single pass (that block has no
-arbiter). The same `FUSED_FIXED_B_PRIO` macro drives the fabric bench
+arbiter); `run_x_split` runs both reset styles and takes an optional
+`async` / `sync` selector and `-seed N`. The same `FUSED_FIXED_B_PRIO` macro drives the fabric bench
 and both controller benches, so one flag selects the fixed-B build
 everywhere. `run_fused_sram -seed N` pins the random seed.
 
@@ -979,6 +1107,7 @@ everywhere. `run_fused_sram -seed N` pins the random seed.
 |-------|------|
 | `tb_ahb_default_subordinate` | The IHI0033C Table 3-1 response per `htrans` (IDLE / BUSY: zero-wait OKAY; NONSEQ / SEQ: two-cycle ERROR), the deselected case, an address phase presented with `hready = 0`, and back-to-back transfers. |
 | `tb_ahb_fused_rom_ctrl` | T1–T15: each port alone, both ports concurrently (sequential and random addresses), pipelined Port-A reads, a Port-B write answered ERROR, back-to-back Port-B writes, `hclk_en_o` / `hresp_o`, a Port-A request held pending across back-to-back Port-B reads, and walking-one / walking-zero addresses on both ports at once (T15). |
+| `tb_ahb_x_split` | A constrained-random AHB-Lite manager (holds a waited transfer, may start one from a waited IDLE, cancels after the first ERROR cycle, SEQ / BUSY, every `hsize` / `hprot` / `hburst` / `hauser` value) in front of a model of the fused fabric's `m_x` port (its `hready` is its own `hreadyout`) and of the extra subordinate, both with random wait states and two-cycle ERRORs. Every cycle: each transfer reaches the side `sel_i` chose once, in order, with its address and control intact (the subordinate in the issue cycle, the fabric then or, buffered, the next); each data phase completes with its owner's data and response, neither early nor late; the fabric bus holds a waited transfer; exactly one inserted wait state per buffered transfer; no state change while `hclk_en_o` is low. Seven phases (zero and random wait states, slow subordinate, slow fabric, errors with and without wait states, long same-side runs) and resets while a buffered transfer is presented; each corner case must be hit. |
 | `tb_ahb_fused_sram_ctrl` | T1–T45: byte / halfword / word writes and read-back, write-buffer timing, write-to-read forwarding (same word, multi-write chain, mixed sizes), pipelined write→read and read→write on Port B, SEQ / BUSY on Port B, external wait states, sustained write streams under continuous Port-A fetch, a constrained-random stress phase, the bounded write-commit latency, and walking-one / walking-zero addresses with Port-A / Port-B contention and forwarding (T45). |
 
 Under `FIXED_B_PRIO = 1`, the tests that need both ports served fairly
@@ -1050,6 +1179,6 @@ and the full `synthesis.log`.
 
 ---
 
-## License
+## Licence
 
 BSD 3-Clause — see [`LICENSE`](../../LICENSE) at the repository root.

@@ -71,6 +71,7 @@ set CCSR_BANK_DLY    [expr ($CLOCK_PERIOD/100) * 20]
 set CCSR_REG_SEL_DLY [expr ($CLOCK_PERIOD/100) * 20]
 set CCSR_WDATA_DLY   [expr ($CLOCK_PERIOD/100) * 20]
 set CCSR_WEN_DLY     [expr ($CLOCK_PERIOD/100) * 20]
+set CCSR_REN_DLY     [expr ($CLOCK_PERIOD/100) * 20]
 
 # Outputs
 set CCSR_RDATA_DLY   [expr ($CLOCK_PERIOD/100) * 70]
@@ -87,6 +88,9 @@ set_input_delay 0                            -min -clock "hclk"   [get_ports ccs
 
 set_input_delay $CCSR_WEN_DLY                -max -clock "hclk"   [get_ports ccsr_wen_i]
 set_input_delay 0                            -min -clock "hclk"   [get_ports ccsr_wen_i]
+
+set_input_delay $CCSR_REN_DLY                -max -clock "hclk"   [get_ports ccsr_ren_i]
+set_input_delay 0                            -min -clock "hclk"   [get_ports ccsr_ren_i]
 
 
 set_output_delay $CCSR_RDATA_DLY  -add_delay -max -clock "hclk"   [get_ports ccsr_rdata_o]

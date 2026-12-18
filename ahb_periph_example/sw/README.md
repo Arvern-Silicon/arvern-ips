@@ -8,7 +8,7 @@
 accesses to the read-write and read-only banks, and the `MDELEG` privilege gates. It is
 also the worked example of a driver for a new aRVern peripheral.*
 
-The hardware is described in [doc/ahb_periph_example.md](../doc/ahb_periph_example.md).
+The hardware is described in [doc/ahb_periph_example.md](https://arvern-silicon.com/docs/ips/ahb_periph_example/).
 
 ---
 
@@ -78,8 +78,8 @@ void periph_setup(void)                                  /* Machine mode */
   reset), so the configuration is the base address alone and `periph_init()` touches
   no register.
 - **Status codes.** `periph_init()` and `periph_set_access()` return `periph_status_t`:
-  `PERIPH_OK`, or `PERIPH_ERR_PARAM` for a null pointer, a misaligned base or the
-  reserved privilege code `2`. Accessors return their value directly.
+  `PERIPH_OK`, or `PERIPH_ERR_PARAM` for a null pointer, a zero or misaligned base, or a
+  privilege code that is not U, S or M (the reserved `2` included). Accessors return their value directly.
 - **Privilege.** With the default `MDELEG_RST`, only Machine mode may access the window
   after reset (`PERIPH_MDELEG_RESET`); a build may reset it open. `MDELEG`
   (`periph_set_access`, `periph_get_access`) is Machine mode only whatever the gates
@@ -88,9 +88,10 @@ void periph_setup(void)                                  /* Machine mode */
   a resumable data-bus NMI (not a load/store access fault); without it a write is
   dropped and a read returns 0, which software cannot tell from data. That NMI is taken
   in Machine mode only, so when an S-mode kernel hands the peripheral to U-mode tasks,
-  Machine-mode firmware clears `error_resp` and the kernel never sees an NMI for their
-  refused accesses. The library does not read the privilege mode: calling a function from a mode the gates refuse is the
-  caller's error.
+  Machine-mode firmware clears `error_resp`: a refused access from those tasks is then
+  dropped instead of raising an NMI the kernel cannot handle. The library does not read the privilege mode: calling a function from a mode the gates refuse is the
+  caller's error. That includes Machine-mode code running with `mstatus.MPRV = 1` and `MPP` below
+  Machine, whose loads and stores carry the lower privilege.
 - **One transfer per gate change.** `periph_set_access()` writes `MDELEG` with one word
   store, so both gates and the response change together and are in force for the next
   transfer.
@@ -110,7 +111,7 @@ void periph_setup(void)                                  /* Machine mode */
 | Privilege gates | `periph_set_access`, `periph_get_access` |
 
 `ahb_periph_example.h` documents each function; the
-[IP document](../doc/ahb_periph_example.md#register-map) has the register map and the
+[IP document](https://arvern-silicon.com/docs/ips/ahb_periph_example/#register-map) has the register map and the
 access outcomes.
 
 ---
@@ -129,7 +130,8 @@ register accesses go through a pointer to this structure: the compiler then emit
 plain load or store at a constant offset.
 
 **Field macros.** Every field gets a `<PREFIX>_<REG>_<FIELD>_Pos` and `_Msk` (CMSIS
-naming), built with the `<PREFIX>_FIELD(pos, width)` helper, plus the reset value and
+naming), built with the `<PREFIX>_FIELD(pos, width)` helper for multi-bit fields (a single bit
+is `1u << pos`), plus the reset value and
 any encoding constants. The driver composes values from these and never writes a bare
 bit number.
 
@@ -158,4 +160,4 @@ The `_Static_assert`s of `ahb_periph_example_regs.h` check the register offsets 
 compile time, and the library builds warning-free with `-Wall -Wextra -Werror` for
 `rv32ec_zicsr`/`ilp32e` and `rv32imac_zicsr`/`ilp32`. The register behaviour it relies
 on is the one the IP's test suite checks (see the
-[IP document](../doc/ahb_periph_example.md#verification)).
+[IP document](https://arvern-silicon.com/docs/ips/ahb_periph_example/#verification)).

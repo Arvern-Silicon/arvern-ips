@@ -1,0 +1,8 @@
+`verilator_config
+// Bench variables and back-end model arrays the bench reads and writes by
+// hierarchical reference (preload, back-door pokes, error injection). The
+// caches themselves are black boxes: no cache-internal net is referenced.
+public_flat_rw -module "tb_arv_cache" -var "*"
+public_flat_rw -module "sdram_model" -var "*"
+public_flat_rw -module "mem_native_model" -var "*"
+public_flat_rw -module "ahb_lite_checker" -var "*"

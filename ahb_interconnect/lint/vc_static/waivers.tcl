@@ -30,11 +30,14 @@
 #
 # Scope note: waives by signal name only, so it covers every tag that can fire
 # on such a net (CONN_NET_UNLOADED, CONN_INTERNAL_NET_UNLOADED,
-# CONN_PORT_UNLOADED). Nothing without the suffix is waived.
+# CONN_PORT_UNLOADED). Nothing without the suffix is waived. The fabrics only:
+# ahb_x_split has no such sink.
 # ---------------------------------------------------------------------------
-waive_hdl -add unused_sink_wires \
-          -comment "Deliberate *_unused sink wires: unloaded by design (aRVern convention)" \
-          -filter {Signal=~*_unused*}
+if {$TOP ne "ahb_x_split"} {
+    waive_hdl -add unused_sink_wires \
+              -comment "Deliberate *_unused sink wires: unloaded by design (aRVern convention)" \
+              -filter {Signal=~*_unused*}
+}
 
 # ---------------------------------------------------------------------------
 # Registered feedback through a flop primitive (shared with the SoC envs).
@@ -44,11 +47,14 @@ waive_hdl -add unused_sink_wires \
 # map -- the default subordinate's two-cycle data-phase shift
 # ({data_phase[0], addr_phase}) -- plus the AHB hready feedback into the
 # manager and subordinate muxes, which is the protocol. The loop is closed
-# through a flop, never combinationally. Fires on every fabric variant.
+# through a flop, never combinationally. Fires on every fabric variant, not
+# on ahb_x_split.
 # ---------------------------------------------------------------------------
-waive_hdl -add ipdff_registered_feedback \
-          -comment "q_o -> inline expression -> d_i on the same flop instance: registered feedback, not a combinational loop" \
-          -tag CODING_INST_CONNECTED_INPUT_OUTPUT
+if {$TOP ne "ahb_x_split"} {
+    waive_hdl -add ipdff_registered_feedback \
+              -comment "q_o -> inline expression -> d_i on the same flop instance: registered feedback, not a combinational loop" \
+              -tag CODING_INST_CONNECTED_INPUT_OUTPUT
+}
 
 # ---------------------------------------------------------------------------
 # arv_ipdff with a non-zero RST_VAL: bits that reset to 1 infer an async SET

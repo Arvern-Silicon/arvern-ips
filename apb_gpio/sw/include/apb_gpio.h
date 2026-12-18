@@ -142,7 +142,8 @@ apb_gpio_status_t apb_gpio_input_disable(apb_gpio_t *dev, uint32_t pins);
 /* Let a change on the pins of mask raise gpio_wake_o (needs IN_EN too). The
  * wake follows the pin's detection mode: a rising change wakes with RISE,
  * BOTH or HIGH, a falling one with FALL, BOTH or LOW, any change with NONE.
- * The SoC must hold the request (doc "Wake"). */
+ * A change that persists needs no hold in the SoC; a short event is caught
+ * only through a wake hold in the SoC (doc "Wake"). */
 apb_gpio_status_t apb_gpio_wake_enable(apb_gpio_t *dev, uint32_t pins);
 apb_gpio_status_t apb_gpio_wake_disable(apb_gpio_t *dev, uint32_t pins);
 

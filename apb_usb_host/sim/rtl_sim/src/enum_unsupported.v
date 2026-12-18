@@ -89,6 +89,11 @@ initial
       dev.desc_set(dev.R_DEV, 7, 16);
       un_case(E_MPS, 4'd1, 1);
 
+      // wMaxPacketSize 0x0084 (132): bit 7 of the low byte is part of the size
+      dev.load_profile(dev.P_KBD);
+      dev.desc_set(dev.R_CFG, 31, 8'h84);
+      un_case(E_MPS, 4'd5, 2);
+
       // wMaxPacketSize 0x0808 (configuration bytes 31-32 of the keyboard):
       // bits [15:11] ignored, the endpoint is usable with 8 bytes
       dev.load_profile(dev.P_KBD);

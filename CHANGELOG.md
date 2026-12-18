@@ -7,10 +7,79 @@ All notable changes to the aRVern IP library are listed here. Versions follow
 
 | Version | Date |
 |---|---|
+| [1.2.0](#v1.2.0) | Dec 18, 2026 |
 | [1.1.0](#v1.1.0) | Nov 14, 2026 |
 | [1.0.1](#v1.0.1) | Oct 5, 2026 |
 | [1.0.0](#v1.0.0) | Oct 2, 2026 |
 | [0.1.0-preview](#v0.1.0-preview) | Jun 24, 2026 |
+
+<a id="v1.2.0"></a>
+
+## 1.2.0
+
+Adds external memory support (an SDR SDRAM controller, and instruction and data caches
+for the aRVern core) and two APB peripherals, I2C and UART, each with a C driver. Two existing
+IPs gain an input (`arv_custom_csr`, `ahb_aclint`); see "Upgrading".
+
+### Added
+
+- `apb_i2c`: I2C controller (Standard-mode, Fast-mode, Fast-mode Plus) with a command
+  FIFO, a receive FIFO and a C driver ([`apb_i2c.md`](apb_i2c/doc/apb_i2c.md)).
+- `apb_uart`: UART with transmit and receive FIFOs, a fractional baud divider, RTS/CTS
+  flow control and a C driver ([`apb_uart.md`](apb_uart/doc/apb_uart.md)).
+- `arv_sdram_controller`: SDR SDRAM controller for one or two x16 devices, with one to four
+  request/burst ports and an AHB-Lite port for uncached access (`arv_sdram_ahb_port`)
+  ([`arv_sdram_controller.md`](arv_sdram_controller/doc/arv_sdram_controller.md)).
+- `arv_cache`: instruction and data caches for the aRVern core, filled through the
+  controller's request/burst port ([`arv_cache.md`](arv_cache/doc/arv_cache.md)).
+- `apb_spi` driver: a touch layer for the 4-wire resistive touch-screen ADCs of the
+  AD7843 / ADS7843 / XPT2046 family ([`sw/README.md`](apb_spi/sw/README.md)).
+- `apb_gpio` driver: I2C, SPI and 1-Wire controllers driven by software on GPIO pins
+  ([`sw/README.md`](apb_gpio/sw/README.md)).
+- `ahb_aclint`: new input `dbg_stoptime_i` (the core's `dbg_stoptime_o`) holds `mtime`
+  while the hart is halted in Debug Mode
+  ([`ahb_aclint.md`](ahb_aclint/doc/ahb_aclint.md#debug-stop-time)).
+- `arv_custom_csr`: new input `ccsr_ren_i`, the core's `ccsr_ren_o` read enable (low
+  when an access does not read the register). The example's registers ignore it; a
+  comment in the source shows how a register that pops or clears on read uses it
+  ([`arv_custom_csr.md`](arv_custom_csr/doc/arv_custom_csr.md)).
+- `ahb_interconnect`: `ahb_x_split`, in front of the fused fabric's executable manager
+  port, sends the transfers the integrator's decode selects to one extra AHB subordinate
+  (an instruction cache, for instance)
+  ([`ahb_interconnect.md`](ahb_interconnect/doc/ahb_interconnect.md#executable-manager-split)).
+
+### Changed
+
+- `ahb_interconnect`: with a single manager, the address and control signals other than
+  `HTRANS` reach the subordinates without the grant mux, which takes the subordinates'
+  `HREADYOUT` off the address path. Transfers are unchanged.
+- `apb_spi` driver: the SD-card layer checks the CRC-16 of every block it reads; a wrong
+  one makes it read again, three attempts in all (`crc_retries` counts the repeats),
+  before it returns `APB_SPI_SD_ERR_DATA`.
+
+### Fixed
+
+- `apb_usb_host`: error counting now follows the documentation. A wrong packet in an IN
+  status stage counts towards the three-error limit (`ERR` 3) instead of waiting for the
+  progress timeout, a busy bus no longer fails the optional steps 7 and 8, and the error
+  count starts again after a step that ended on errors.
+- `apb_usb_host`: stricter descriptor checks. A `wMaxPacketSize` of 129 to 136 is refused
+  (`ERR` 9) instead of being taken as 1 to 8, and a descriptor that runs past
+  `wTotalLength` is malformed (`ERR` 6) instead of "no interface found" (`ERR` 8).
+
+### Upgrading from 1.1.0
+
+1. `arv_custom_csr`: connect `ccsr_ren_i` to the core's `ccsr_ren_o` (aRVern 1.1.0 and
+   later), or tie it to `1` with an older core.
+2. `ahb_aclint`: connect `dbg_stoptime_i` to the core's `dbg_stoptime_o`, or tie it to `0`
+   to keep `mtime` running during a halt. From aRVern 1.1.0, `dcsr.stoptime` resets to 1,
+   so a connected timer stops on every halt unless the debugger clears the bit.
+
+### Documentation
+
+- Interactive figures in the IP docs (AHB fabric, APB bridge, PLIC, ROM and SRAM
+  controllers, GPIO, SPI, I2S, USB host, custom CSR, the four debug transports, ACLINT,
+  I2C, UART, SDRAM controller, cache), shown as GIFs on GitHub.
 
 <a id="v1.1.0"></a>
 
@@ -162,7 +231,7 @@ coverage over its configuration sweep.
 
 - **`ahb_aclint`**: the MTIME crossing into the always-on low-frequency domain was redesigned.
   It is now an open-loop crossing protected by timing constraints, replacing the gray-code read
-  and level-toggle write synchronizers. The deep-sleep and `mtimecmp` semantics were clarified.
+  and level-toggle write synchronisers. The deep-sleep and `mtimecmp` semantics were clarified.
 - **`ahb_rom_controller`**: writes are rejected with an AHB ERROR response.
 - **Documentation**: rewritten or extended across the IPs (integration, timing and reset
   semantics).
@@ -170,7 +239,7 @@ coverage over its configuration sweep.
 ### Removed
 
 - `arv_common`, replaced by `arv_primitives`.
-- The ACLINT gray-code MTIME synchronizers (`aclint_gray2bin`, `aclint_mtimer_gray_sync`,
+- The ACLINT gray-code MTIME synchronisers (`aclint_gray2bin`, `aclint_mtimer_gray_sync`,
   `aclint_mtimer_write_cdc`), superseded by the redesigned low-frequency crossing.
 
 ### Fixed

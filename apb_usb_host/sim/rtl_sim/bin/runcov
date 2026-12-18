@@ -52,11 +52,13 @@ print(' '.join('+define+%s=%s' % kv for kv in sorted(d.items())))")
     # --x-initial unique + +verilator+rand+reset+1 start every flop at 1, so a reset
     # net that only ever rises still gives the asynchronous resets a falling edge.
     # cov_public.vlt makes the internal DUT nets the tests read public (see there).
+    # -O2 on the per-cycle code and the Verilator runtime simulates ~6x faster than -O0
+    # for a few seconds more build; the run-once constructors stay at -O0.
     # Corrected toggle macro for vectors wider than 64 bits (see cov_vlfix.py).
     python3 "$BIN/cov_vlfix.py" "obj_$tag"
     if ! verilator --binary --timing --coverage-line --coverage-toggle --coverage-max-width 65536 --x-initial unique \
             -Wno-fatal -Wno-TIMESCALEMOD -Wno-LATCH -Wno-WIDTHEXPAND --quiet-exit \
-            -MAKEFLAGS OPT_FAST=-O0 -MAKEFLAGS OPT_SLOW=-O0 -MAKEFLAGS OPT_GLOBAL=-O0 \
+            -MAKEFLAGS OPT_FAST=-O2 -MAKEFLAGS OPT_SLOW=-O0 -MAKEFLAGS OPT_GLOBAL=-O2 \
             +define+SEED=$SEED +define+NODUMP +define+USB_LS_DEV_EXT_BUS +define+ARV_COV_RESET_ZERO $DEFS \
             +incdir+"$W" +incdir+"$BENCH" +incdir+"$RTL" \
             $SCOPE $PUBLIC -f "$COV/files.txt" \
@@ -65,7 +67,7 @@ print(' '.join('+define+%s=%s' % kv for kv in sorted(d.items())))")
         printf '  %-44s BUILD-FAIL\n' "$tag"; exit 0
     fi
     rm -f coverage.dat
-    if timeout "${COV_TIMEOUT:-900}" "./obj_$tag/sim_$tag" +verilator+rand+reset+${COV_RAND_RESET:-1} > sim.log 2>&1 \
+    if timeout "${COV_TIMEOUT:-2400}" "./obj_$tag/sim_$tag" +verilator+rand+reset+${COV_RAND_RESET:-1} > sim.log 2>&1 \
        && grep -q "SIMULATION PASSED" sim.log; then
         printf '  %-44s PASS\n' "$tag"
     elif grep -q "SIMULATION SKIPPED" sim.log; then
@@ -125,7 +127,9 @@ else
     PAIRS=$(python3 -c "
 import sys; sys.path.insert(0, '$BIN')
 from sim_configs import SIM_CONFIGS
-print(' '.join('%s:%s' % (l, t) for l, _, ts in SIM_CONFIGS for t in ts))")
+# highest clock first: simulation time grows with the clock, so the longest runs start early
+cfgs = sorted(SIM_CONFIGS, key=lambda c: -c[1].get('USB_TB_CLK_HZ', 48000000))
+print(' '.join('%s:%s' % (l, t) for l, _, ts in cfgs for t in ts))")
 fi
 
 JOBS="${COV_JOBS:-$(sysctl -n hw.ncpu 2>/dev/null || nproc 2>/dev/null || echo 4)}"

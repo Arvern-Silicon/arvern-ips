@@ -13,8 +13,8 @@ They are not here to save typing. They exist so that **every structure that a
 physical-design or safety flow needs to control lives in one place, in six files you
 are expected to edit.** Nothing else in the IP library instantiates a discrete flop, a
 synchroniser or a clock gate. The one exception is an inferred memory and its
-read-data register (`arv_scope_core`, `arv_dtm_rxfifo`): those stay in a plain
-`always` block so that synthesis infers a RAM, and they are outside anything you
+read-data register (`arv_dtm_rxfifo`): it stays in a plain
+`always` block so that synthesis infers a RAM, and it is outside anything you
 change here.
 
 That matters most for sensitive circuits — reset networks, CDC, clock gating — where
@@ -58,7 +58,7 @@ Editing one file changes every instance in the tree. That is the point — and t
   - [Tests](#tests)
   - [Lint](#lint)
   - [Running](#running)
-- [License](#license)
+- [Licence](#licence)
 
 ## Adapting them to your rules
 
@@ -109,8 +109,8 @@ Two things must survive the swap:
 The IPs export a clock-enable request (`hclk_en_o`, `pclk_en_o`) and the SoC gates
 the clock above them; `arv_cgate` is the cell that gate is expected to be. One IP
 also gates a clock inside its RTL: `apb_gpio`'s always-on input path
-(`u_inp_cgate`, `INP_CGATE_EN`). This library's own test, the `apb_gpio`
-regression and the `arv_scope` bench exercise the cell (see
+(`u_inp_cgate`, `INP_CGATE_EN`). This library's own test and the `apb_gpio`
+regression exercise the cell (see
 [Verification](#verification)).
 
 ### Use a hardened or monolithic synchroniser
@@ -177,8 +177,8 @@ and which one is a deliberate choice:
 
 ### Change the reset architecture
 
-Every IP exposes a build-time parameter (`ASYNC_RST_EN` on the AHB IPs and
-`arv_custom_csr`, `ARST_EN` on `arv_dtm` and the primitives themselves) that threads
+Every IP exposes a build-time parameter (`ASYNC_RST_EN` on every IP except
+`arv_dtm`, `ARST_EN` on `arv_dtm` and the primitives themselves) that threads
 down to `ARST_EN` on each primitive:
 
 | `ARST_EN` | Reset style | Assertion |
@@ -209,7 +209,7 @@ here. Preserve the port semantics below and nothing above needs to change.
 
 ## The contract
 
-Edit freely, but these properties are relied on by the IPs above:
+Edit freely, but the IPs above rely on these properties:
 
 | Must hold | Why |
 |---|---|
@@ -374,7 +374,7 @@ synchroniser fed a constant `1`, so its output cannot rise until its clock has
 actually run — two `clk_lf_i` edges here, which is the "at least two `clk_lf_i`
 edges" the ACLINT asks of `resetn_lf_i` (its [Resets](../../ahb_aclint/doc/ahb_aclint.md#resets)),
 met by construction. Gating `hresetn_o` behind it turns three integration rules into
-structure: the LF domain is initialised before any bus master can reach it; a
+structure: the LF domain is initialised before any bus manager can reach it; a
 timebase read cannot stall on a clock that never started; and there is no window
 where the bus is live while the LF domain is still in reset, which is when writes to
 LF-domain state are accepted and then dropped. On a warm reset `resetn_lf_o` is
@@ -401,11 +401,11 @@ rules back as software requirements.
 `LF_GATE_EN` changes only what `hresetn_o` waits for. The `clk_lf_i` synchroniser
 (`u_lf_sync`) and `resetn_lf_o` are built in either setting, so `clk_lf_i` is a clock
 domain to constrain in either setting; synthesis removes the synchroniser only when
-`resetn_lf_o` has no consumer. That is the case in the one platform that instantiates
-the block, the FPGA SoC
-([`arvern_fpga.v`](https://github.com/Arvern-Silicon/arvern-soc/blob/main/fpga/alteral_de0_nano_soc/rtl/verilog/arvern_fpga.v)):
-its ACLINT is built with `LF_SYNC_EN=1`, where nothing is clocked by `clk_lf_i` and
-`resetn_lf_i` has no consumer, so it sets `LF_GATE_EN=0` to keep an unused
+`resetn_lf_o` has no consumer. That is the case in the platforms that instantiate
+the block, the FPGA SoCs (for example
+[`arvern_fpga.v`](https://github.com/Arvern-Silicon/arvern-soc/blob/main/fpga/alteral_de0_nano_soc/rtl/verilog/arvern_fpga.v)):
+their ACLINT is built with `LF_SYNC_EN=1`, where nothing is clocked by `clk_lf_i` and
+`resetn_lf_i` has no consumer, so they set `LF_GATE_EN=0` to keep an unused
 fabric-routed clock domain off the boot path. A platform with a real LF domain (`LF_SYNC_EN=0`)
 wants the default.
 
@@ -551,8 +551,8 @@ both reset styles; the async negedge arms through `arv_dtm`'s JTAG and cJTAG
 transports; `arv_osc_ctrl` through the `ahb_aclint` and `arvern` benches, whose
 deep-sleep tests (`mtimer_deep_sleep`, `mtimer_cmp_sleep_hold`,
 `trap_irq_aclint_wfi_wake`) cover the announce, the stop and the asynchronous wake in
-both reset styles; `arv_cgate` through the `arv_scope` bench. `arv_reset_gen`'s
-`LF_GATE_EN=0` build is elaborated by the FPGA SoC; the default `LF_GATE_EN=1` arm is
+both reset styles; `arv_cgate` through the `apb_gpio` regression. `arv_reset_gen`'s
+`LF_GATE_EN=0` build is elaborated by the FPGA SoCs; the default `LF_GATE_EN=1` arm is
 covered by `reset_gen_sequence` and by lint alone. After editing a cell, run this
 regression and then the dependent IPs.
 
@@ -586,6 +586,6 @@ cd sim/rtl_sim/run
 (`-g2005 -Wall`) into `simv` and runs it; a test passes when its output contains
 `SIMULATION PASSED`, and `run_all` exits non-zero if any does not.
 
-## License
+## Licence
 
 BSD 3-Clause — see [`LICENSE`](../../LICENSE) at the repository root.

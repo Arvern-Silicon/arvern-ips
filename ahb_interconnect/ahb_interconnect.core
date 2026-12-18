@@ -13,13 +13,14 @@ CAPI=2:
 # FuseSoC manifest for external integration — see ahb_rom_controller.core
 # for the usage pattern.  Native sim flow is under sim/rtl_sim/.
 #
-# Three fabric variants share the same RTL fileset.  The integrator
-# picks which top to elaborate by selecting one of the three lint
+# Three fabric variants share the same RTL fileset, with ahb_x_split
+# (executable-manager split in front of the fused fabric).  The
+# integrator picks which top to elaborate by selecting one of the lint
 # targets (or by passing --target=default --toplevel=<...> when using
 # their own tool).
 # ----------------------------------------------------------------------------
 
-name: arvern:ips:ahb_interconnect:1.1.0
+name: arvern:ips:ahb_interconnect:1.2.0
 description: "AHB-Lite multi-manager / multi-subordinate fabric (3 variants: generic / hiperf / fused)."
 
 filesets:
@@ -36,6 +37,7 @@ filesets:
       - rtl/verilog/ahb_interconnect_generic.v
       - rtl/verilog/ahb_interconnect_hiperf.v
       - rtl/verilog/ahb_interconnect_fused.v
+      - rtl/verilog/ahb_x_split.v
     depend:
       - arvern:ips:arv_primitives:1.0.0
 
@@ -60,3 +62,9 @@ targets:
     flow: lint
     flow_options: {tool: verilator}
     toplevel: ahb_interconnect_fused
+
+  lint_x_split:
+    <<: *default
+    flow: lint
+    flow_options: {tool: verilator}
+    toplevel: ahb_x_split

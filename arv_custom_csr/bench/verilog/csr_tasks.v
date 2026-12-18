@@ -52,6 +52,7 @@ task csr_read_write;
       ccsr_reg_sel  = (64'h0000000000000001 << addr[5:0]);
       ccsr_wdata    = wdata;
       ccsr_wen      =  1'b1;
+      ccsr_ren      =  1'b1;
 
       @(posedge free_clk);
       if (check)
@@ -72,6 +73,7 @@ task csr_read_write;
       ccsr_reg_sel  = 64'h0000000000000000;
       ccsr_wdata    = 32'h00000000;
       ccsr_wen      =  1'b0;
+      ccsr_ren      =  1'b0;
 
    end
 endtask
@@ -90,6 +92,7 @@ task csr_read;
       ccsr_bank     = csr_addr_to_bank(addr);
       ccsr_reg_sel  = (64'h0000000000000001 << addr[5:0]);
       ccsr_wen      =  1'b0;
+      ccsr_ren      =  1'b1;
 
       @(posedge free_clk);
       if (check)
@@ -110,6 +113,7 @@ task csr_read;
       ccsr_reg_sel  = 64'h0000000000000000;
       ccsr_wdata    = 32'h00000000;
       ccsr_wen      =  1'b0;
+      ccsr_ren      =  1'b0;
 
    end
 endtask
@@ -130,6 +134,7 @@ task csr_no_write_attempt;
       ccsr_reg_sel  = (64'h0000000000000001 << addr[5:0]);
       ccsr_wdata    = wdata;
       ccsr_wen      =  1'b0;
+      ccsr_ren      =  1'b0;
 
       @(posedge free_clk);
 
@@ -138,5 +143,6 @@ task csr_no_write_attempt;
       ccsr_reg_sel  = 64'h0000000000000000;
       ccsr_wdata    = 32'h00000000;
       ccsr_wen      =  1'b0;
+      ccsr_ren      =  1'b0;
    end
 endtask

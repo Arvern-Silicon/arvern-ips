@@ -74,6 +74,7 @@ reg           [10:0] ccsr_bank;
 reg           [63:0] ccsr_reg_sel;
 reg           [31:0] ccsr_wdata;
 reg                  ccsr_wen;
+reg                  ccsr_ren;
 wire          [31:0] ccsr_rdata;
 
 // Custom-CSR values. The *_pad vectors are sized for the architectural
@@ -177,6 +178,7 @@ initial
      ccsr_reg_sel  = 64'h0000000000000000;
      ccsr_wdata    = 32'h00000000;
      ccsr_wen      =  1'b0;
+     ccsr_ren      =  1'b0;
   end
 
 
@@ -211,6 +213,7 @@ arv_custom_csr #(.NR_USR_RW    ( NR_USR_RW    ),
     .ccsr_reg_sel_i    ( ccsr_reg_sel                                             ),
     .ccsr_wdata_i      ( ccsr_wdata                                               ),
     .ccsr_wen_i        ( ccsr_wen                                                 ),
+    .ccsr_ren_i        ( ccsr_ren                                                 ),
     .ccsr_rdata_o      ( ccsr_rdata                                               )
 );
 

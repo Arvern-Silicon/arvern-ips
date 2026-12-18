@@ -24,7 +24,7 @@ empty and resumes when the next entry arrives.
 It is built for an SD card in SPI mode, a quad or dual SPI NOR flash, and the ordinary
 SPI devices of a small system (sensors, ADCs, DACs, displays, radios, including 3-wire
 half-duplex devices that share one data line), on the same bus or on separate chip
-selects. The bus port is APB4, for a place behind
+selects. The bus port is APB4: the block sits behind
 [`ahb_apb_bridge`](../../ahb_apb_bridge/doc/ahb_apb_bridge.md); access is gated by
 privilege level with an `MDELEG` register, as in
 [`apb_periph_example`](../../apb_periph_example/doc/apb_periph_example.md).
@@ -150,20 +150,20 @@ starts a transaction** — when it takes an entry while no chip select is assert
 keeps those values until the chip select is released. A write during a transaction
 therefore takes effect at the next one, never in the middle of a frame or between two
 frames of the same chip-select assertion; a write on the very edge a transaction starts
-applies from the next one too. The safe point for the SD
-identification-to-full-speed change is thus any time; the new rate is in force from the
-next command.
+applies from the next one too. Software can therefore switch an SD card from the
+identification rate to full speed at any time; the new rate is in force from the next
+command.
 
-The idle levels follow a write whenever no transaction holds them: a `CTRL.CPOL` write
+The idle levels follow a write whenever no transaction holds them. A `CTRL.CPOL` write
 moves `spi_sck_o` to the new idle level on the write's ACCESS edge, a clean flop
 transition, unless a chip select is asserted or a `CS_NONE` transaction is open (from its
 start until its hold time ends, setup, pauses and waits included: its `SCK` keeps the
-polarity it started with); a `CSCFG.CSPOL` write moves the chip selects
-likewise whenever none is asserted (`STATUS.CS_ACTIVE = 0`, whether or not the engine is
-otherwise busy). With a chip select asserted the write is stored, `spi_sck_o` and the asserted select do not
-move — a device that counts clocks from its selection (the SD card, `SD_PLS_v6.00` §7.2)
-sees no spurious edge — and the pins take the stored level on the edge that releases the
-select, before the inactive time, so the next assertion finds `SCK` at its idle level and
+polarity it started with). A `CSCFG.CSPOL` write moves the chip selects likewise whenever
+none is asserted (`STATUS.CS_ACTIVE = 0`, whether or not the engine is otherwise busy).
+With a chip select asserted the write is stored and neither `spi_sck_o` nor the asserted
+select moves, so a device that counts clocks from its selection (the SD card,
+`SD_PLS_v6.00` §7.2) sees no spurious edge. The pins take the stored level on the edge
+that releases the select, before the inactive time, so the next assertion finds `SCK` at its idle level and
 `SETUP` is measured from a quiet clock (a mode-3 flash sees `SCK` high in standby,
 `S25FL128S_256S` §4.1.1: "SCK will stay at logic high state with CPOL = 1, CPHA = 1"). The
 engine's own copy is latched at transaction start as above.
@@ -251,6 +251,24 @@ FIFO register (`apb_i2s`). A legal entry written into a full FIFO pushes nothing
 
 ### Frame format and clock modes
 
+<details>
+<summary>New to SPI? Clock polarity and phase</summary>
+
+SPI moves one bit per clock period in each direction at once: the controller drives MOSI
+while the device drives MISO, and each side reads the other's line. Both must agree on
+two things: the level of SCK while idle (`CPOL`) and which edge of each period
+*launches* a bit and which *samples* it (`CPHA`). With `CPHA = 0` a bit is already on the
+line when the period starts and is sampled on its first edge; with `CPHA = 1` it is
+launched on the first edge and sampled on the second. The four combinations are the SPI
+"modes" 0 to 3 (`CPOL` × 2 + `CPHA`); a device datasheet names the one it needs.
+
+</details>
+
+![Animation of an SPI frame: chip select, SCK, MOSI and MISO for an 8-bit frame, with the launch and sample edges marked, in mode 0 and in mode 3](anim/spi_modes.gif "interactive:spi-modes")
+
+*On the [documentation website](https://arvern-silicon.com/docs/ips/apb_spi/) this figure is interactive: change `CPOL`, `CPHA`, the bit
+order and the data, and step edge by edge.*
+
 | `CTRL` field | Meaning |
 |---|---|
 | `CPOL` | `SCK` idle level: 0 = low, 1 = high. The *leading* edge of a clock period is the edge away from idle, the *trailing* edge the edge back to it |
@@ -271,7 +289,7 @@ frame's last bit. Two exceptions: a `POLL` frame is followed by the engine's eva
 pause (*Polling*, which names the edge on which the next frame launches), and the serial
 clock stops at its idle level, with the chip select unchanged, whenever the engine has
 nothing to do (the transmit FIFO is empty, the engine is disabled or stalled); it resumes
-with the next entry. **Resuming** after any such pause, with `CPHA = 0` the first bit of the
+with the next entry. **Resuming** after any such pause: with `CPHA = 0`, the first bit of the
 next frame and the lane output enables are launched on the resume edge and the leading
 edge follows `HALF` cycles later, so the device sees a full half-period of setup, as after
 `SETUP` for the first frame of a transaction; with `CPHA = 1` the leading edge itself and
@@ -463,7 +481,8 @@ period) are held by the SoC's pull-ups, which the SD card and the flash both exp
 - **Abort** (`CMD.ABORT`): the entry in progress ends at its next frame boundary (a
   `DUMMY` at its next clock period; a `POLL` in its pause, or an entry stalled between
   frames, ends at once), the frame in
-  flight is still delivered, the transmit FIFO is emptied, and the chip select is released
+  flight is still delivered (a `POLL` frame only if it qualifies or is its last allowed
+  frame), the transmit FIFO is emptied, and the chip select is released
   with the hold and inactive timing as if the entry had `CS_HOLD = 0`. An `ABORT` during
   the setup time of a select produces no clock edge and releases the select after the hold
   time. An `ABORT` with a select held and nothing in progress starts the release on its
@@ -584,7 +603,7 @@ types, which must be documented for the programmer.")
 | `0x60` | `MDELEG` | RW (M-mode only) | `MDELEG_RST` | Privilege gates (see *Access protection*) |
 
 The fields of an absent feature read 0 and ignore writes: with `RX_EN = 0`, `RX_DLY`,
-`CAPT`, `RX_THR`, `STATUS[24:16]`, `STALL`, `RX_IO0`, `DBG_POP`, `LOOPBACK`, `RXDATA` and
+`RX_THR`, `STATUS[24:16]`, `STALL`, `RX_IO0`, `DBG_POP`, `LOOPBACK`, `RXDATA` and
 the receive bits of `IRQ_EN` / `IRQ_PEND` (`[1]`, `[4]`, `[6]`); with `POLL_EN = 0`,
 `POLL_TO`. `CSPOL` bits at and above `CS_NR` and `CS_SEL` values
 at and above `CS_NR` are stored (so `XFER` reads back what was written and the refusal is
@@ -663,7 +682,7 @@ Machine mode.
 
 ## Access protection
 
-`MDELEG` at `0x60`, with the layout, encoding and behaviour of
+`MDELEG` sits at `0x60`, with the layout, encoding and behaviour of
 [`apb_periph_example`](../../apb_periph_example/doc/apb_periph_example.md#mdeleg-register-layout):
 `WR_PRIV[1:0]`, `RD_PRIV[3:2]`, `RESP[8]`; a refused access changes nothing (a refused
 `RXDATA` read pops nothing, a refused `TXDATA` write pushes nothing and sets no flag),
@@ -676,14 +695,14 @@ kernel that hands the bus to U-mode tasks has Machine-mode firmware clear `RESP`
 ## Shift engine
 
 `apb_spi_core` is the clock generator, chip-select sequencer, serialiser and deserialiser,
-with no bus, no FIFO and no interrupt; `apb_spi` adds those. Its interface, all in
-`clk_i`:
+with no bus, no FIFO and no interrupt; `apb_spi` adds those. Its interface, all in the
+`clk_i` domain:
 
 | Group | Signals |
 |---|---|
 | Configuration (latched by the core at transaction start) | `div_i[11:0]`, `rx_dly_i[3:0]`, `cpol_i`, `cpha_i`, `lsb_first_i`, `bswap_i`, `cs_pol_i[CS_NR-1:0]`, `cs_setup_i[3:0]`, `cs_hold_i[3:0]`, `cs_inact_i[3:0]`; the core latches the register's value before the current edge, so a write on the very edge a transaction starts applies from the next one. `cpol_i` and `cs_pol_i` are the value after the current edge: they also set the idle levels, which follow a write on its ACCESS edge whenever no transaction holds them, and the core's idle copy is what a transaction starts with |
 | Configuration (immediate or per frame) | `tx_idle_i[1:0]`, `io23_rel_i`, `rx_io0_i`, `loopback_i` |
-| Entry | `e_valid_i`, `e_attr_i[15:0]` (the `XFER` word), `e_data_i[31:0]`, `e_take_o` (pulse: the entry started), `e_abort_i` |
+| Entry | `e_valid_i` (an entry is offered; the wrapper masks it during a flush or abort write), `e_present_i` (the FIFO holds an entry, unmasked: used for `stall_o` only), `e_attr_i[15:0]` (the `XFER` word), `e_data_i[31:0]`, `e_take_o` (pulse: the entry started), `e_abort_i` |
 | Control / status | `run_i` (`CTRL.EN`), `busy_o`, `cs_active_o`, `stall_o`, `quiet_nxt_o` (after this edge: not busy and no select asserted, for `DONE`), `rx_room_i` (the wrapper's "a capturing frame may start"), `poll_to_o` (pulse) |
 | Receive | `rx_start_o` (pulse: a capturing frame started), `rx_done_o` (pulse: a capturing frame's capture completed, pushed or discarded, or the frame was ended by an `ABORT` during its setup), `rx_valid_o` (pulse: `rx_data_o` is to be pushed), `rx_data_o[31:0]` |
 | Pins | `spi_sck_o`, `spi_cs_o[CS_NR-1:0]`, `spi_io_o[3:0]`, `spi_io_oe_o[3:0]`, `spi_io_i[3:0]` |
@@ -704,9 +723,9 @@ receive delay line takes the variable `RX_DLY` on its way in and captures from a
 stage, so the capture path is the assembly of one frame (lane select, shift, alignment,
 byte swap) into the receive FIFO; settings latched at a transaction start come from the
 registers, so no write-data path reaches the engine except to the idle levels. The
-reference synthesis flow closes every configuration of `rtl_configs.py` at 66 MHz in a
-130 nm library (see *Synthesis*); the rate tables above that use a faster `pclk_i` show
-the arithmetic, and a SoC running the IP faster checks it in its own flow.
+reference synthesis flow closes every configuration of `rtl_configs.py` at its reference
+clock; the rate tables above that use a faster `pclk_i` show the
+arithmetic, and a SoC running the IP faster checks it in its own flow.
 
 `spi_sck_o` is a clock for the devices it drives: the SoC constraints declare it as a
 generated clock of `pclk_i` for the fastest setting the board uses (`HALF` is a register,
@@ -797,8 +816,8 @@ between them.
 `src/apb_spi.c`, functions prefixed `apb_spi_`): the rate from a `pclk` frequency (the
 divider and the `RX_DLY` for the link), clock mode, byte order and lane idle states,
 chip-select timing, entry builders (`apb_spi_tx`, `apb_spi_rx`, `apb_spi_dummy`,
-`apb_spi_poll`, each taking the chip select, the lane width, the frame length and the
-flags, each saving and restoring `XFER` around its push), `apb_spi_run`, which pushes a
+`apb_spi_poll`, each taking the chip select, the lane width, the frame length (`apb_spi_dummy`:
+the clock count instead) and the flags, each saving and restoring `XFER` around its push), `apb_spi_run`, which pushes a
 list of entries as the transmit FIFO has room and stores the words each one receives at
 its own destination (so a transaction longer than the FIFOs never deadlocks on them),
 thresholds and interrupts, flush, abort, and the `MDELEG` gates. On top of it, `sw/sd/`

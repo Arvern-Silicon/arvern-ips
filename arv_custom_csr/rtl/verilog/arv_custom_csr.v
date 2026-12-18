@@ -37,6 +37,7 @@ module  arv_custom_csr (
     ccsr_reg_sel_i,
     ccsr_wdata_i,
     ccsr_wen_i,
+    ccsr_ren_i,
     ccsr_rdata_o
 );
 
@@ -88,6 +89,7 @@ input  wire           [10:0] ccsr_bank_i;
 input  wire           [63:0] ccsr_reg_sel_i;
 input  wire           [31:0] ccsr_wdata_i;
 input  wire                  ccsr_wen_i;
+input  wire                  ccsr_ren_i;
 output wire           [31:0] ccsr_rdata_o;
 
 
@@ -356,6 +358,17 @@ wire [128-NR_MAC_RW:0] ccsr_reg_en_mac_rdwr_unused;
 
 assign  ccsr_reg_en_mac_rdonly_unused = ccsr_reg_en_mac_rdonly[64:NR_MAC_RO];
 assign  ccsr_reg_en_mac_rdwr_unused   = ccsr_reg_en_mac_rdwr[128:NR_MAC_RW];
+
+// Read enable (the core's ccsr_ren_o): low on an access that does not read
+// the register (CSRRW/CSRRWI with rd=x0, a debugger's abstract write). No
+// register here has a read side effect, so it has no load. A register that
+// does (a FIFO that pops on read, a flag that clears on read) qualifies the
+// side effect with it, for example a FIFO read through Machine RO register 0:
+//
+//   wire fifo_pop  = ccsr_reg_en_mac_rdonly[0] & ccsr_ren_i;    // csrr pops, csrw does not
+//
+wire    ccsr_ren_unused;
+assign  ccsr_ren_unused = ccsr_ren_i;
 
 // Without any RW group, the clock, reset and write inputs have no load.
 generate

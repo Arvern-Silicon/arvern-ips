@@ -14,7 +14,7 @@ CAPI=2:
 # for the usage pattern.  Native sim flow is under sim/rtl_sim/.
 # ----------------------------------------------------------------------------
 
-name: arvern:ips:ahb_aclint:1.0.1
+name: arvern:ips:ahb_aclint:1.1.0
 description: RISC-V ACLINT 1.0-rc4 AHB-Lite slave (MSWI / MTIMER + LF wake / SSWI; per-hart M+S IRQs).
 
 filesets:

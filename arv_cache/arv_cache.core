@@ -1,0 +1,55 @@
+CAPI=2:
+
+# ----------------------------------------------------------------------------
+#          _    _           Family:    aRVern System IPs
+#         / \__/ \          File:      arv_cache.core
+#        /   /\   \         --------------------------------------------
+#    ===/   /=========      Copyright: (c) 2026, aRVern-dev
+#      /   / RV \   \       Contact:   arvernsilicon@gmail.com
+#     /___/______\___\      GitHub:    https://github.com/Arvern-Silicon
+#
+# SPDX-License-Identifier: BSD-3-Clause
+# ----------------------------------------------------------------------------
+# FuseSoC manifest for external integration — see ahb_rom_controller.core
+# for the usage pattern.  Native sim flow is under sim/rtl_sim/.
+# ----------------------------------------------------------------------------
+
+name: arvern:ips:arv_cache:1.0.0
+description: Instruction and data caches for the aRVern core (AHB-Lite subordinates, request/burst memory port, APB4 registers).
+
+filesets:
+  rtl:
+    file_type: verilogSource
+    files:
+      - rtl/verilog/arv_cache_wbuf.v
+      - rtl/verilog/arv_cache_apb.v
+      - rtl/verilog/arv_cache_core.v
+      - rtl/verilog/arv_icache.v
+      - rtl/verilog/arv_dcache.v
+    depend:
+      - arvern:ips:arv_primitives:1.0.0
+
+  ram_model:
+    file_type: verilogSource
+    files:
+      - bench/verilog/arv_cache_ram.v
+
+  lint_waivers:
+    files:
+      - sim/rtl_sim/run/waivers.vlt: {file_type: vlt}
+
+targets:
+  default: &default
+    filesets: [rtl]
+
+  lint_icache:
+    filesets: [rtl, lint_waivers]
+    flow: lint
+    flow_options: {tool: verilator}
+    toplevel: arv_icache
+
+  lint_dcache:
+    filesets: [rtl, lint_waivers]
+    flow: lint
+    flow_options: {tool: verilator}
+    toplevel: arv_dcache

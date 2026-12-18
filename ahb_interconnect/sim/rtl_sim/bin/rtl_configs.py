@@ -46,4 +46,7 @@ CONFIGS = [
                                                         "X_SRAM_B_APH_REG": "32'h1"}),  # (the FPGA board's program memory)
     ("fused_breg_fixb",    "ahb_interconnect_fused",   {"X_SRAM_B_APH_REG": "32'h1",
                                                         "FIXED_B_PRIO": "1'b1"}),
+    # --- executable-manager split (in front of the fused fabric) ---
+    ("xsplit_default",     "ahb_x_split",              {}),
+    ("xsplit_syncrst",     "ahb_x_split",              {"ASYNC_RST_EN": 0}),
 ]

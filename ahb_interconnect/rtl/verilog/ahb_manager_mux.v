@@ -244,16 +244,32 @@ endgenerate
 // Violating either invariant turns the corresponding combine into a
 // multi-driver collision (silent data corruption).
 //
-// Address-phase signals: use grant-aware MUX (manager_if forwards early without grant)
-assign haddr_o     =  grant_mux_32b   ( m_grant_i, haddr_int   );
-assign hprot_o     =  grant_mux_4b    ( m_grant_i, hprot_int   );
-assign hmaster_o   =  grant_mux_4b    ( m_grant_i, hmaster_int );
-assign hburst_o    =  grant_mux_3b    ( m_grant_i, hburst_int  );
-assign hsize_o     =  grant_mux_3b    ( m_grant_i, hsize_int   );
-assign hauser_o    =  grant_mux_hauser( m_grant_i, hauser_int  );
+// Address-phase signals: use grant-aware MUX (manager_if forwards early without grant).
+// One manager: the address-phase payload passes ungated (a subordinate samples it only with HSEL,
+// HREADY and HTRANS, which stay qualified by the grant), so the grant (HREADYOUT-dependent) is not
+// on the address path.
+generate
+if (NR_M == 1) begin : g_one_m
+    assign haddr_o     =  haddr_int;
+    assign hprot_o     =  hprot_int;
+    assign hmaster_o   =  hmaster_int;
+    assign hburst_o    =  hburst_int;
+    assign hsize_o     =  hsize_int;
+    assign hauser_o    =  hauser_int;
+    assign hmastlock_o =  hmastlock_int;
+    assign hwrite_o    =  hwrite_int;
+end else begin : g_n_m
+    assign haddr_o     =  grant_mux_32b   ( m_grant_i, haddr_int   );
+    assign hprot_o     =  grant_mux_4b    ( m_grant_i, hprot_int   );
+    assign hmaster_o   =  grant_mux_4b    ( m_grant_i, hmaster_int );
+    assign hburst_o    =  grant_mux_3b    ( m_grant_i, hburst_int  );
+    assign hsize_o     =  grant_mux_3b    ( m_grant_i, hsize_int   );
+    assign hauser_o    =  grant_mux_hauser( m_grant_i, hauser_int  );
+    assign hmastlock_o =  grant_mux_1b    ( m_grant_i, hmastlock_int );
+    assign hwrite_o    =  grant_mux_1b    ( m_grant_i, hwrite_int  );
+end
+endgenerate
 assign htrans_o    =  grant_mux_2b    ( m_grant_i, htrans_int  );
-assign hmastlock_o =  grant_mux_1b    ( m_grant_i, hmastlock_int );
-assign hwrite_o    =  grant_mux_1b    ( m_grant_i, hwrite_int  );
 // Data-phase signals: manager_if gates with m_dph_ongoing so only one drives non-zero
 assign hwdata_o    =  mux_to_32b      ( hwdata_int  );
 // Structural signals: unchanged

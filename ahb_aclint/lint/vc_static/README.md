@@ -1,6 +1,6 @@
 # VC Static Lint — ahb_aclint
 
-Signoff-grade structural lint for ahb_aclint. Separate from and additional to the
+Signoff-grade structural lint for ahb_aclint. It complements the
 Verilator lint in `sim/rtl_sim/run/run_lint`; neither replaces the other.
 
 ## Usage
@@ -28,8 +28,8 @@ The config table is `sim/rtl_sim/bin/rtl_configs.py`, the single source of
 truth shared with the Verilator lint sweep (where one exists); each entry
 names the top module and the parameter overrides to elaborate. The
 translation to Tcl is `sim/rtl_sim/bin/gen_rtl_params.py`, which also emits
-the `RTL_PARAM_*` values that `rules.tcl` and `waivers.tcl` branch on — reset
-style above all, since the two reset rules are mutually exclusive and the
+the `RTL_PARAM_*` values that `rules.tcl` and `waivers.tcl` branch on. Reset style matters most:
+the two reset rules are mutually exclusive, and the
 `sync_rst` configs need the opposite one from the defaults.
 
 Configs (`./run_vclint -list_configs`):
@@ -42,24 +42,26 @@ Configs (`./run_vclint -list_configs`):
 | 4 | `nh4_su1` | `ahb_aclint` | NUM_HARTS=4 SU_MODE_EN=1 |
 | 5 | `nh16_su0` | `ahb_aclint` | NUM_HARTS=16 SU_MODE_EN=0 |
 | 6 | `nh16_su1` | `ahb_aclint` | NUM_HARTS=16 SU_MODE_EN=1 |
-| 7 | `priv_off` | `ahb_aclint` | PRIV_CHECK_EN=0 |
-| 8 | `sync_rst` | `ahb_aclint` | ASYNC_RST_EN=0 |
-| 9 | `lf_sync` | `ahb_aclint` | LF_SYNC_EN=1 |
+| 7 | `priv_off` | `ahb_aclint` | PRIV_CHECK_EN=0 SU_MODE_EN=1 |
+| 8 | `sync_rst` | `ahb_aclint` | ASYNC_RST_EN=0 SU_MODE_EN=1 |
+| 9 | `lf_sync` | `ahb_aclint` | LF_SYNC_EN=1 SU_MODE_EN=1 |
+| 10 | `lf_sync_rst` | `ahb_aclint` | ASYNC_RST_EN=0 LF_SYNC_EN=1 SU_MODE_EN=1 |
 
 ## Status
 
-Clean on all 9 configs. Waivers: the `*_unused` sink convention and, in
-`sync_rst`, the unreset second synchroniser stage (MTBF).
+Clean on all 10 configs. Waivers: the `*_unused` sink convention and, in
+`sync_rst` and `lf_sync_rst`, the unreset second synchroniser stage (MTBF).
 
 `stale=0` is the signal to protect: it means every waiver in `waivers.tcl`
 matched something. A non-zero count means a waiver has gone stale or is scoped
-to a configuration that is not being linted. It is an invariant of the
-rule-policy, default-stage run of a config at its own top; it does not hold,
-and is not meant to, under `-raw` or under `-top <submodule>`.
+to a configuration that is not being linted. The invariant holds for the
+default run of a config: house rule policy, default stages, the config's own
+top. It is not meant to hold under `-raw` or `-top <submodule>`.
 
 ## Policy files
 
-- `rules.tcl` — per-tag enable/disable. Copied **verbatim** from
-  `arvern/lint/vc_static/rules.tcl` and identical in every IP; it is house
+- `rules.tcl` — per-tag enable/disable, identical in every IP and derived
+  from `arvern/lint/vc_static/rules.tcl` (the core's copy additionally
+  enables `CODING_PARAMETER_NOT_USED` for `-lang` runs); it is house
   policy, not design-specific. Keep the copies in step.
 - `waivers.tcl` — design waivers for this IP, commented in place.

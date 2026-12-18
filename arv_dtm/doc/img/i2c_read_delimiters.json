@@ -7,7 +7,7 @@
   {name: 'state',        wave: '3.......453',
    data: ['ST_READ', 'ACK', 'LOAD', 'ST_READ']},
   {name: 'SDA owner',    wave: '3.......43.',
-   data: ['TARGET', 'MASTER', 'TARGET']},
+   data: ['TARGET', 'CTRL', 'TARGET']},
   {},
   {name: 'bus_listen',   wave: '0..........'},
   {name: 'start_listen', wave: '1.......01.'}

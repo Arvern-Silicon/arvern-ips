@@ -38,28 +38,28 @@ the aRVern Debug Module, with request pipelining and host-driven recovery.*
   - [Test suite](#test-suite)
   - [Lint](#lint)
   - [Running](#running)
-- [License](#license)
+- [Licence](#licence)
 
 ---
 
 ## Overview
 
-`arv_dtm_uart` is the **low-cost** transport of the `arv_dtm` IP: an FPGA
-board's native UART (the USB-to-serial bridge already on virtually every dev
-board) carries DMI transactions to the core's Debug Module, driven by the
-[`arvern-tools`](https://github.com/Arvern-Silicon/arvern-tools) host stack
+`arv_dtm_uart` is the **low-cost** transport of the `arv_dtm` IP. It carries DMI
+transactions to the core's Debug Module over an FPGA board's native UART, the
+USB-to-serial bridge already on virtually every development board. The
+[`arvern-tools`](https://github.com/Arvern-Silicon/arvern-tools) host stack drives it
 (`arvern-loader` to load and run a program, `arvern-gdbserver` for GDB/IDE sessions,
 `arvern-cli` for scripting, `arvern-minidebug` as a GUI). It needs
 no JTAG pod and no pins beyond the UART that is already there. For the
 professional standard see [JTAG](arv_dtm_jtag.md) or [cJTAG](arv_dtm_cjtag.md);
 for the other two-pin option, [I2C](arv_dtm_i2c.md).
 
-The module chains three blocks: a UART RX/TX PHY (this file), the shared
+The module chains three blocks: a UART RX/TX PHY (in `arv_dtm_uart.v` itself), the shared
 `arv_dtm_cmd` byte-stream interpreter, and the shared `arv_dtm_dmi_master`
-APB4 master. Only the PHY is UART-specific; the logical `{address, op, data}`
+APB4 manager. Only the PHY is UART-specific; the logical `{address, op, data}`
 DMI transaction is identical to the JTAG and I2C transports. The parts shared
 by every transport — the DMI master and its APB4 contract with the Debug Module,
-the always-on-clock rule, the part-number catalog — are in the overview
+the always-on-clock rule, the part-number catalogue — are in the overview
 [`arv_dtm.md`](arv_dtm.md). This page is complete for a host-tool writer: the
 whole wire protocol is here.
 
@@ -106,7 +106,7 @@ clk_i        in   always-on oscillator (= DMI bus clock; NOT the gated core cloc
 dbgresetn_i  in   active-low debug reset
 uart_rx_i    in   serial in  (idle high)
 uart_tx_o    out  serial out (idle high)
-// + the aRVern DMI bus (APB4 master) — see arv_dtm.md
+// + the aRVern DMI bus (APB4 manager) — see arv_dtm.md
 ```
 
 ### Integration requirements
@@ -145,6 +145,24 @@ uart_tx_o    out  serial out (idle high)
 ---
 
 ## Wire protocol
+
+<details>
+<summary>New to debugging over a UART? A link that finds its own speed</summary>
+
+A UART sends bytes one bit at a time, at a rate both ends must agree on: a low start
+bit, eight data bits (least significant first), a high stop bit. The DTM has no baud
+setting. It *measures* the host's rate from the first byte, `0x80`, whose low part lasts
+exactly eight bit-times, and answers with `0x80` at the rate it measured. From then on
+every debug access is a fixed 7-byte request and a 5-byte response, so a host tool only
+has to build bytes. The same request format is used on the I2C transport.
+
+</details>
+
+![Animation of the UART debug link: the 0x80 sync byte is measured and echoed (and what 0x00 or 0x40 would do), then DMI requests and their responses byte by byte](anim/uart_link.gif "interactive:uart-link")
+
+*On the [documentation website](https://arvern-silicon.com/docs/ips/arv_dtm_uart/) this figure is interactive: change the host's first
+byte or its bit period, then send reads, writes and polls to a model of the DTM and see
+any byte on the wire.*
 
 ### Byte frame (8-N-1)
 
@@ -224,10 +242,10 @@ executed as a bogus op (`uart_overrun_misframe`). An op already in execution
 completes normally. The event is recorded in the sticky `DTMSTS.rx_overrun`,
 which survives breaks, aborts and flushes; only the host clears it. After the
 flush the interpreter hunts `0x55`, and a data byte equal to `0x55` in a frame
-that straddles the resync can be taken as the next SYNC (the frame it assembles is
-usually a read, and a read of `data0` under `abstractauto` or of `sbdata0` under
-`sbreadondata` acts on the target) — so a host that misses
-an expected response should not keep streaming or send another request first: it
+that straddles the resync can be taken as the next SYNC. The frame it then assembles
+is usually a read, and a read of `data0` under `abstractauto` or of `sbdata0` under
+`sbreadondata` acts on the target. A host that misses an expected response should
+therefore not keep streaming or send another request first: it
 reconnects with a [break](#recovery), reads `DTMSTS`, clears the flag if it is
 set, and resends from the first request that got no reply. A framing error
 (below) loses requests the same way.
@@ -459,7 +477,7 @@ sweeps read one configuration table, `sim/rtl_sim/bin/rtl_configs.py`.
 `bench/verilog/tb_arv_dtm.v` is the unified bench for every transport; built
 with `-dtm uart` it instantiates the shipping `arv_dtm` wrapper with
 `DTM_TYPE = 1` and drives the DUT through its UART pins only, using the host
-tasks in `uart_tasks.v`, with the shared behavioural DMI slave
+tasks in `uart_tasks.v`, with the shared behavioural DMI completer model
 `dmi_slave_model.v` on the far side. Bench facts a contributor relies on:
 
 - The always-on clock is 100 MHz. The host bit period is 16 `clk_i`
@@ -485,7 +503,7 @@ tasks in `uart_tasks.v`, with the shared behavioural DMI slave
   contract asks of a real host. `dtm_tasks.v` layers the transport-neutral
   `dtm_dmi_write / dtm_dmi_read / dtm_dmi_hardreset / dtm_init` on top.
 - `dmi_slave_model.v` (128-word memory) has the knobs `slave_latency` (APB wait
-  states; default 1 = the aRVern Debug Module's timing, 0 = a zero-wait-state slave),
+  states; default 1 = the aRVern Debug Module's timing, 0 = a zero-wait-state completer),
   `slave_hold` (hold PREADY low), `slave_abort` (drop back to idle),
   `slave_fault_en` / `slave_fault_addr` (raise PSLVERR for one address). Its
   `PRDATA` is X outside PREADY, so a capture at the wrong cycle fails.
@@ -520,11 +538,11 @@ start phase. The lint / synthesis configurations for this transport are
 | `dmi_walk` (`-dtm uart`) | Walking-ones/zeros DMI address and data, five rounds, read back (address aliasing). | default, sync |
 | `dmi_sync_reset_width` (`-dtm uart`) | A `dbgresetn` pulse of 3 or more `clk_i` edges never fabricates or replays a DMI transfer, and the link re-opens; 1- and 2-edge pulses are reported only. | default, sync |
 | `unselected_pins` (`-dtm uart`) | Random edges on every JTAG, cJTAG and I2C input, `scan_mode_i` and `idcode_version_i` during DMI traffic: every transfer completes as without them, the unselected outputs stay idle, `dbg_wakeup_o` stays low. | default, sync |
-| `uart_dmi_busy` | Busy is hidden: a stalled response (`slave_hold`) blocks the reply and returns the **correct** held-read value, not the master's stale prior data. | default, sync, fifo128 |
+| `uart_dmi_busy` | Busy is hidden: a stalled response (`slave_hold`) blocks the reply and returns the **correct** held-read value, not the DMI master's stale prior data. | default, sync, fifo128 |
 | `uart_dmi_fail` | A `PSLVERR` read and write answer status byte `0x02`; polls, a `DTMSTS` read and an `op = 3` in between keep the polled result at 2 and reach no bus; the next successful read answers `0x00` with its data and the poll follows it. A held failing read sends no byte until released, then `0x02`, never busy. | default, sync |
 | `uart_framing` | A `0x55` with a low stop bit is dropped: the write it led never executes. | default, sync |
 | `uart_drop_misframe` | A payload byte with a low stop bit discards its request: streamed ahead of a read, only the read is answered, with its own data; as the last frame, the next request (`DTMSTS`) is answered as itself; the write never executes. | default, sync |
-| `uart_ferr_ahead_queued` | Slave held on R(k), W(k+1) queued, a framing error in R(k+2): only R(k) is answered, W(k+1) never reaches the DMI; the documented recovery performs it exactly once. | default, sync |
+| `uart_ferr_ahead_queued` | Completer held on R(k), W(k+1) queued, a framing error in R(k+2): only R(k) is answered, W(k+1) never reaches the DMI; the documented recovery performs it exactly once. | default, sync |
 | `uart_autobaud` | Host at 24 `clk_i` per bit: `0x80` measured, echo validated, write/read and a failed-status case round-trip at that rate. | default, sync |
 | `uart_slow_baud` | Host at 4096 `clk_i` per bit (`SLOW_BAUD` build): the divisor chain works beyond its bottom bits; two transfers at different addresses. | default, sync |
 | `uart_autobaud_glitch` | A ~6 `clk_i` low glitch before the sync char is rejected (divisor below `AB_DIV_FLOOR`), the unit re-arms, the real `0x80` locks. | default, sync |
@@ -541,7 +559,7 @@ start phase. The lint / synthesis configurations for this transport are
 | `uart_pipeline` | Several request frames streamed back-to-back with no gap for responses: every response arrives, correct and in order. | default, sync, fifo128 |
 | `uart_poll_nop` | `op = 0` repeats the previous status and data and the APB select count does not move. | default, sync |
 | `uart_abort_inflight` | A break during `S_WAIT` clears `inflight` (the abort reached the DMI master); launch never coincides with an outstanding transaction; the link works afterwards. | default, sync |
-| `dtmsts_reg` (`-dtm uart`) | Read `0x7F` returns depth 32 / overrun 0 / status 0 with no bus access; a sentinel at a normal address is untouched. | default, sync, fifo128 |
+| `dtmsts_reg` (`-dtm uart`) | Read `0x7F` returns the built depth (32; 128 in the fifo128 build) / overrun 0 / status 0 with no bus access; a sentinel at a normal address is untouched. | default, sync, fifo128 |
 | `uart_overrun` | DMI stalled, 48 bytes of `0x00` flood the 32-byte FIFO: `rx_overrun` reads 1, later requests parse clean, W1C clears it. | default, sync |
 | `uart_break_overrun` | An overrun followed by break + resync still reads `rx_overrun = 1`; a normal transaction after the break works; W1C clears it. | default, sync |
 | `uart_overrun_misframe` | Frames overflow the FIFO part-way through a frame; after the release every DMI write on the APB is one the host sent, with the host's data. | default, sync |
@@ -577,6 +595,6 @@ log per run to `log/<iter>/<name>.log` and the summary to
 
 ---
 
-## License
+## Licence
 
 BSD-3-Clause. See the repository root `LICENSE`.

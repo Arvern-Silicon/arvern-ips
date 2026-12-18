@@ -1,0 +1,71 @@
+#!/bin/bash
+
+# Optional pass selector so run_all can log each reset style separately
+# (parse_results scores a log by a single "PASSED" line). No argument runs
+# both. -seed N replays a random sequence.
+PASS_SEL="both"
+SEED_DEF=""
+while [ $# -gt 0 ]; do
+    case $1 in
+        async|sync|both) PASS_SEL=$1; shift ;;
+        -seed)           SEED_DEF="-D SEED=$2"; shift 2 ;;
+        *)               echo "Usage: $0 [async|sync|both] [-seed N]"; exit 1 ;;
+    esac
+done
+
+#----------------------------------------------------------------------------
+#          _    _           Family:    aRVern System IPs
+#         / \__/ \          Module:    run_x_split
+#        /   /\   \         --------------------------------------------
+#    ===/   /=========      Copyright: (c) 2026, aRVern-dev
+#      /   / RV \   \       Contact:   arvernsilicon@gmail.com
+#     /___/______\___\      GitHub:    https://github.com/Arvern-Silicon
+#
+# SPDX-License-Identifier: BSD-3-Clause
+# Full license text is available in the LICENSE file at the repository root.
+#----------------------------------------------------------------------------
+# File Name          : run_x_split
+# Module Description : Run wrapper for the ahb_x_split unit testbench.
+#----------------------------------------------------------------------------
+
+VERILOG_SIMULATOR=${VERILOG_SIMULATOR:-iverilog}
+SIMULATION_NODUMP=${SIMULATION_NODUMP:-0}
+
+SUBMITFILE=../../../bench/verilog/submit_x_split.f
+
+echo " ======================================================="
+echo "| Start simulation: ahb_x_split unit testbench          |"
+echo " ======================================================="
+echo ""
+
+rm -rf simv simv_sync *.vcd
+
+if [ "$VERILOG_SIMULATOR" != "iverilog" ]; then
+    echo "ERROR: Only iverilog is supported by this script."
+    exit 1
+fi
+
+NODUMP_FLAG=""
+[ "$SIMULATION_NODUMP" -eq 1 ] && NODUMP_FLAG="-D NODUMP"
+
+FLATTEN_PY="$(dirname "$(realpath "$0")")/../bin/flatten_filelist.py"
+"$FLATTEN_PY" "$SUBMITFILE" ./submit_sim.f >/dev/null
+SUBMITFILE=./submit_sim.f
+
+# ----------------------------------------------------------------------------
+if [ "$PASS_SEL" = "both" ] || [ "$PASS_SEL" = "async" ]; then
+iverilog -o simv      -c $SUBMITFILE $NODUMP_FLAG $SEED_DEF
+if [ $? -ne 0 ]; then
+    echo "[ERROR] Async-reset compilation failed."
+    exit 1
+fi
+./simv
+fi
+if [ "$PASS_SEL" = "both" ] || [ "$PASS_SEL" = "sync" ]; then
+iverilog -o simv_sync -c $SUBMITFILE $NODUMP_FLAG $SEED_DEF -D ASYNC_RST_EN=0
+if [ $? -ne 0 ]; then
+    echo "[ERROR] Sync-reset compilation failed."
+    exit 1
+fi
+./simv_sync
+fi

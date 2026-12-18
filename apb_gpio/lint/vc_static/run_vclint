@@ -21,7 +21,8 @@
 # config cannot mean different things to different flows. Config 1 is the
 # IP's RTL defaults and is what a bare ./run_vclint lints.
 #
-# Run from inside the Synopsys container, or use ./run_vclint_d from the host.
+# Run inside the VC Static environment: a container or a host with
+# vc_static_shell on PATH.
 
 TOP=""
 JOBS=8
@@ -74,8 +75,8 @@ while [[ $# -gt 0 ]]; do
 done
 
 if ! command -v vc_static_shell >/dev/null 2>&1; then
-    echo "Error: vc_static_shell not on PATH -- are you inside the Synopsys container?" >&2
-    echo "       Run ./run_vclint_d from the host instead." >&2
+    echo "Error: vc_static_shell not on PATH." >&2
+    echo "       Run ./run_vclint inside the VC Static environment (a container or a host with vc_static_shell on PATH)." >&2
     exit 1
 fi
 [[ -f "$FLATTEN" ]]      || { echo "Error: missing $FLATTEN" >&2; exit 1; }

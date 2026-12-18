@@ -22,8 +22,10 @@
  * 0 of the block in bits 7:0 of word 0): the session runs with CTRL.BSWAP, so
  * words stream to and from memory with plain stores and loads. Commands go out
  * as single bytes, which BSWAP leaves alone. The card stays in its default
- * CRC-off mode: CMD0 and CMD8 carry their constant CRCs, data is not
- * protected.
+ * CRC-off mode: CMD0 and CMD8 carry their constant CRCs. Each data block read
+ * is checked against its CRC-16, which the card always sends: a wrong one (a
+ * line error) reads the whole range again, up to three times
+ * (crc_retries counts them), then APB_SPI_SD_ERR_DATA.
  *
  * The functions own the apb_spi instance while they run (mode, rate, select
  * timing, FIFOs); they block until the card answers or a bounded wait runs
@@ -46,7 +48,8 @@ typedef enum {
     APB_SPI_SD_ERR_PARAM   = -1,    /* null pointer, unusable rate, count 0                */
     APB_SPI_SD_ERR_TIMEOUT = -2,    /* no response, or busy for longer than the bounds     */
     APB_SPI_SD_ERR_CARD    = -3,    /* an R1 with an error bit, or an unsupported card     */
-    APB_SPI_SD_ERR_DATA    = -4     /* a data-error token, or a write the card refused     */
+    APB_SPI_SD_ERR_DATA    = -4     /* a data-error token, a write the card refused, or a
+                                       read whose CRC-16 stayed wrong                        */
 } apb_spi_sd_status_t;
 
 typedef struct {
@@ -54,6 +57,7 @@ typedef struct {
     uint8_t    cs;                  /* chip select of the card                       */
     bool       block_addr;          /* SDHC / SDXC: commands address blocks, not bytes */
     uint32_t   data_hz;             /* data-rate SCK the session runs at             */
+    uint32_t   crc_retries;         /* reads repeated for a wrong data CRC-16 (since init) */
 } apb_spi_sd_t;
 
 /* Initialise the card on select cs: pclk_hz is the IP's clock, data_hz the

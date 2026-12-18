@@ -51,4 +51,6 @@ def coverage_configs():
     for fb in (0, 1):
         out.append(('unit_rom_fb%d' % fb, dict(FIXED_B_PRIO=fb), 'ahb_fused_rom_ctrl'))
         out.append(('unit_sram_fb%d' % fb, dict(FIXED_B_PRIO=fb), 'ahb_fused_sram_ctrl'))
+    for arst in (1, 0):
+        out.append(('unit_xsplit_arst%d' % arst, dict(HAUSER_W=2, ASYNC_RST_EN=arst), 'ahb_x_split'))
     return out

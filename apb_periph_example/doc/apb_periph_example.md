@@ -4,8 +4,8 @@
 
 # APB Peripheral Example
 
-*Reference APB4 completer wiring 8 read-write + 8 read-only 32-bit
-registers, with an `MDELEG` privilege-delegation register that gates
+*Reference APB4 completer with 8 read-write and 8 read-only 32-bit
+registers, and an `MDELEG` privilege-delegation register that gates
 access by the requester's privilege level (User / Supervisor / Machine).
 The starting template for peripherals placed behind
 [`ahb_apb_bridge`](../../ahb_apb_bridge/doc/ahb_apb_bridge.md).*
@@ -33,7 +33,7 @@ The starting template for peripherals placed behind
 - [Repository layout](#repository-layout)
 - [Verification](#verification)
 - [Synthesis](#synthesis)
-- [License](#license)
+- [Licence](#licence)
 
 ---
 
@@ -69,7 +69,7 @@ Behind `ahb_apb_bridge`, a `PSLVERR` becomes the AHB ERROR response of the
 transfer that caused it: an aRVern hart takes it as a resumable data-bus
 NMI (`mncause = 0x80000003`, faulting address in `marv_eaddr`), never as a
 load/store access fault (core
-[`memory_and_ahb.md`](https://github.com/Arvern-Silicon/arvern/blob/main/doc/memory_and_ahb.md),
+[`memory_and_ahb.md`](https://arvern-silicon.com/docs/core/memory_and_ahb/),
 section 7).
 
 ### Design parameters
@@ -297,7 +297,7 @@ data is ready: the bridge adds one AHB wait state per cycle.
 | out       | `pready_o`      | 1     | Always 1 |
 | out       | `pslverr_o`     | 1     | Refused access with `RESP = 1`, in its ACCESS cycle |
 | out       | `register_00_o` … `register_07_o` | 32 each | RW register outputs |
-| in        | `register_08_i` … `register_15_i` | 32 each | RO register inputs, read combinationally; synchronous to the free-running clock `pclk_i` is gated from |
+| in        | `register_08_i` … `register_15_i` | 32 each | RO register inputs, read combinationally; synchronous to the free-running clock that `pclk_i` is gated from |
 
 ---
 
@@ -321,7 +321,7 @@ data is ready: the bridge adds one AHB wait state per cycle.
   `hresetn_i`.
 - **Clock gating (`pclk_en_o` → `pclk_i`)** — a combinational enable,
   high from the SETUP cycle to the end of the transfer. It must reach a
-  latch-based ICG cell un-registered. The IP is equally correct on a
+  latch-based ICG cell unregistered. The IP is equally correct on a
   free-running clock.
 - **`register_08_i` … `register_15_i`** — combinational into `prdata_o`,
   so synchronous to `pclk_i`. Synchronise any other source first, on the
@@ -395,7 +395,7 @@ one application; see [`sw/README.md`](../sw/README.md).
 ```
 apb_periph_example/
   rtl/verilog/       apb_periph_example.v, filelist.f
-  bench/verilog/     tb_apb_periph_example.v (manager, reference model, checks), submit.f
+  bench/verilog/     tb_apb_periph_example.v (requester, reference model, checks), submit.f
   sim/rtl_sim/       bin/ (flow scripts, rtl_configs.py, sim_configs.py), run/, src/ (tests)
   lint/vc_static/    VC Static signoff lint
   synthesis/synopsys Design Compiler flow
@@ -408,7 +408,7 @@ apb_periph_example/
 
 ## Verification
 
-The bench drives the completer from an APB4 manager that runs transfers
+The bench drives the completer from an APB4 requester that runs transfers
 back to back or separated by idle cycles, with random `PENABLE`,
 address, data, strobe and protection values on the bus whenever no
 transfer is running (behind the bridge, a deselected completer sees the
@@ -480,6 +480,6 @@ interface adds no flop. A wider window costs a few gates of decode.
 
 ---
 
-## License
+## Licence
 
 BSD 3-Clause — see [`LICENSE`](../../LICENSE) at the repo root.

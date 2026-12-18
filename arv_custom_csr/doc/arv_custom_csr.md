@@ -2,9 +2,9 @@
   <img src="img/aRVern_light.png" alt="aRVern" width="180">
 </p>
 
-# Custom CSR Peripheral
+# arv_custom_csr
 
-*Parameterizable custom CSR register file for the aRVern core's custom CSR interface.*
+*Parameterisable custom CSR register file for the aRVern core's custom CSR interface.*
 
 ---
 
@@ -18,10 +18,10 @@
   - [Port summary](#port-summary)
   - [Integration requirements](#integration-requirements)
   - [Lint waivers](#lint-waivers)
-- [Custom Control and Status Banks](#custom-control-and-status-banks)
+- [Custom control and status banks](#custom-control-and-status-banks)
   - [Bank → CSR address map](#bank--csr-address-map)
   - [Register index → CSR address](#register-index--csr-address)
-- [Custom CSR Transfer Example](#custom-csr-transfer-example)
+- [Custom CSR transfer example](#custom-csr-transfer-example)
 - [Repository layout](#repository-layout)
 - [Verification](#verification)
   - [Bench](#bench)
@@ -30,7 +30,7 @@
   - [Lint](#lint)
   - [Running](#running)
 - [Synthesis](#synthesis)
-- [License](#license)
+- [Licence](#licence)
 
 ---
 
@@ -47,7 +47,7 @@ data at the next clock edge. RW register values are exported on
 `ccsr_*_rw_o` for the SoC; RO values enter on `ccsr_*_ro_i`. The core's
 side of the contract (port group, tie-offs at `CCSR_EN = 0`, protocol) is
 §7 of the aRVern integration guide
-(<https://github.com/Arvern-Silicon/arvern/blob/main/doc/integration_guide.md#7-custom-csr-interface>).
+([integration guide §7](https://arvern-silicon.com/docs/core/integration_guide/#7-custom-csr-interface)).
 
 The IP performs no privilege, access-type or existence check. Driven by
 aRVern, privilege (`csr[9:8]`), the read-only windows (`csr[11:10] = 11`)
@@ -66,6 +66,7 @@ asserts no bank, select or write enable. The IP trusts its inputs.
 | Offset at or above `NR_*` inside an allocated bank, or any offset of a disabled group (`NR_* = 0`) | Reads `0`; a write is ignored; `hclk_en_o = 0`. |
 | Core-owned addresses `0x7FD–0x7FF`, `0xFFC–0xFFF` | Never presented: the core keeps `ccsr_reg_sel_i` all-zero there and serves the access itself (see [Bank → CSR address map](#bank--csr-address-map)). |
 | No selection (`ccsr_bank_i = 0` or `ccsr_reg_sel_i = 0`) | `ccsr_rdata_o = 0`, `hclk_en_o = 0`, whatever `ccsr_wen_i` and `ccsr_wdata_i` carry. |
+| `ccsr_ren_i` low (`csrw`, `csrwi`, a debugger's abstract write) | No effect: no register here has a read side effect, so `ccsr_ren_i` has no load. The RTL shows, in a comment, how a register with one would use it. |
 | Multi-hot bank or select | Bitwise OR of every selected value on `ccsr_rdata_o`; a write lands in every selected RW register. Not detected. |
 | During reset | Every RW register and every `ccsr_*_rw_o` slice is `0`; `ccsr_rdata_o = 0` and `hclk_en_o = 0` while the core presents no access, as it does in reset. |
 
@@ -87,8 +88,11 @@ unused, to be tied low), and every address of its banks reads `0` and
 ignores writes.
 
 The ranges are checked by a simulation `$fatal` at elaboration (and by
-lint); synthesis does not check them. A value above the maximum makes a
-select slice reversed or out of range and fails elaboration in every tool;
+lint); synthesis does not check them. A value above the maximum of a RW
+group, or above 64 for a RO group, makes a select slice reversed or out of
+range and fails elaboration in every tool; `NR_MAC_RO` = 61 … 64 elaborates
+and is stopped by the `$fatal` only (those registers sit on the core-owned
+addresses and are never selected);
 `ASYNC_RST_EN` outside `{0, 1}` is rejected the same way. The reset style
 is threaded to every flop through the shared `arv_ipdff` primitive.
 
@@ -148,6 +152,7 @@ flat AND-OR read mux; an `arv_ccsr_rdonly` is the read mux alone.
 | in        | `ccsr_reg_sel_i` | 64    | —   | Register select within the bank, one-hot or all-zero; bit *k* is offset *k* |
 | in        | `ccsr_wdata_i`   | 32    | —   | Write data; sampled at the edge that ends a write cycle |
 | in        | `ccsr_wen_i`     | 1     | —   | Write enable; one cycle per write |
+| in        | `ccsr_ren_i`     | 1     | —   | Read enable (the core's `ccsr_ren_o`): low on an access that does not read the register. Unused here (no read side effects); connect it anyway |
 | out       | `ccsr_rdata_o`   | 32    | `0` | Read data; combinational from the selected register, `0` with nothing selected |
 
 Both select vectors are all-zero outside a custom-CSR access. The IP ANDs
@@ -200,7 +205,7 @@ In order:
   integrator's job — the ICG enable is `hclk_en_o | ~hresetn_i` (the bench
   does exactly this). With `ASYNC_RST_EN = 0` the registers take their
   reset value only on a delivered clock edge, so without the keep-alive
-  they come out of reset unreset. The enable **must drive a latch-based
+  they leave reset without having been reset. The enable **must drive a latch-based
   ICG cell**, its enable latched while the clock is low; an AND of the
   enable with `hclk_i` on a flop clock pin passes decode glitches. The
   enable is combinational from the core's EX-stage flops through the
@@ -226,7 +231,7 @@ In order:
   core's checks (see [Overview](#overview)). `ccsr_wen_i` on a RO bank is
   a no-op only because RO groups have no storage. The external debugger of
   a core built with `DEBUG_EN` reaches every custom register through
-  abstract commands regardless of privilege. Any other master driving this
+  abstract commands regardless of privilege. Any other logic driving this
   interface must replicate the core's checks.
 
 - **One-hot interface (`ccsr_bank_i`, `ccsr_reg_sel_i`)** — both vectors
@@ -238,10 +243,11 @@ In order:
 
 The RTL sizes its select vectors for the architectural maximum, but each
 sub-instance consumes only the lower `[NR_*-1:0]` bits. The upper bits, a
-disabled RO group's input, and — without any RW group — the clock, reset
-and write inputs are tied to sink wires whose names end in `_unused`
-(`ccsr_reg_en_*_unused`, `ccsr_*_ro_unused`, `hclk_unused`,
-`hresetn_unused`, `ccsr_wdata_unused`, `ccsr_wen_unused`). The postfix is
+disabled RO group's input, the read enable `ccsr_ren_i` (always: no
+register here has a read side effect) and — without any RW group — the
+clock, reset and write inputs are tied to sink wires whose names end in
+`_unused` (`ccsr_reg_en_*_unused`, `ccsr_*_ro_unused`, `ccsr_ren_unused`,
+`hclk_unused`, `hresetn_unused`, `ccsr_wdata_unused`, `ccsr_wen_unused`). The suffix is
 the aRVern IP family's convention: one name-based rule waives the
 unloaded-net finding in any lint tool, with no pragma in the RTL.
 
@@ -254,14 +260,14 @@ unloaded-net finding in any lint tool, with no pragma in the RTL.
   matches by signal name only and so covers every connectivity tag that
   can fire on such a net (`CONN_NET_UNLOADED`,
   `CONN_INTERNAL_NET_UNLOADED`, `CONN_PORT_UNLOADED`); nothing without the
-  postfix is waived. `run_vclint` reports a waiver that matched nothing as
+  suffix is waived. `run_vclint` reports a waiver that matched nothing as
   `stale`.
 
-Keep the `_unused` postfix when adding RTL so the rule stays valid.
+Keep the `_unused` suffix when adding RTL so the rule stays valid.
 
 ---
 
-## Custom Control and Status Banks
+## Custom control and status banks
 
 The custom CSR address ranges of the RISC-V privileged specification are
 organised into **11 banks of 64 addresses each**. For a custom CSR access
@@ -320,7 +326,21 @@ writes.
 
 ---
 
-## Custom CSR Transfer Example
+## Custom CSR transfer example
+
+<details>
+<summary>New to CSRs? Registers with their own address space and instructions</summary>
+
+RISC-V has a separate space of 4096 control and status registers (CSRs), reached only
+by the `csrrw`, `csrrs` and `csrrc` instructions and their immediate forms. Each one
+reads the old value into `rd` and writes a value back in a single step: `csrrw`
+replaces the register, `csrrs` sets the bits that are 1 in `rs1`, `csrrc` clears them;
+with `rs1 = x0` the set and clear forms only read. The address carries the access
+rules: `csr[11:10] = 11` means read-only, `csr[9:8]` is the lowest privilege allowed.
+Some ranges are reserved for custom CSRs; the aRVern core checks the rules, then
+forwards an access in those ranges to this IP over a one-cycle interface.
+
+</details>
 
 The waveform shows three successive instructions targeting different
 banks: a `csrrw` to Machine RW register 64 at `0xBC0` (bank 9, offset 0;
@@ -336,10 +356,21 @@ For each access the core asserts the matching one-hot bits of
 instruction's destination register at the following edge. `ccsr_wen_i` is
 high for `csrrw`/`csrrwi` always and for `csrrs`/`csrrc` (`csrrsi`/`csrrci`)
 only with `rs1 != x0` (`uimm != 0`) — the second access is a pure read.
+`ccsr_ren_i` is high on all three accesses, as each one reads the register;
+it stays low only for `csrrw`/`csrrwi` with `rd = x0` (`csrw`/`csrwi`) and
+a debugger's abstract write. The IP leaves it unused.
 On a write the core drives `ccsr_wdata_i` in the same cycle (for
 `csrrs`/`csrrc` computed from the value read), the IP captures it at the
 edge that ends the cycle, and the `ccsr_*_rw_o` slice shows the new value
 from the next cycle.
+
+![Animation of custom CSR accesses: the address decoded by the core, its privilege and read-only checks, then the one-hot bank and select, read data, write data and write enable on the interface, for legal and illegal accesses](anim/ccsr_access.gif "interactive:ccsr-access")
+
+*On the [documentation website](https://arvern-silicon.com/docs/ips/arv_custom_csr/) this figure is interactive: choose an
+instruction, a CSR address, its operands and the hart's privilege, then step from the
+address decode and the core's checks to the one-hot selects, the read data and the
+written value on the interface. Register values carry over from one access to the
+next.*
 
 ---
 
@@ -360,9 +391,9 @@ arv_custom_csr/
 │   └── timescale.v
 ├── sim/rtl_sim/
 │   ├── src/                   One <test>.v per test
-│   ├── run/                   run, run_all, run_lint, waivers.vlt
-│   └── bin/                   runsim, rtlsim.sh, parse_results, parse_summaries, rtl_configs.py,
-│                              rtl_configs_defines.py, gen_rtl_params.py, flatten_filelist.py
+│   ├── run/                   run, run_all, run_lint, waivers.vlt, waivers_cov.md
+│   └── bin/                   runsim, rtlsim.sh, runcov, cov_*.py, parse_results, parse_summaries,
+│                              rtl_configs.py, rtl_configs_defines.py, gen_rtl_params.py, flatten_filelist.py
 ├── lint/vc_static/            VC Static flow: run_vclint, rules.tcl, waivers.tcl, vc_lint.tcl, README.md
 ├── synthesis/synopsys/
 │   ├── synthesis.tcl          Top-level Design Compiler flow (DFT insertion, reports, netlist)
@@ -382,7 +413,7 @@ arv_custom_csr/
 
 ## Verification
 
-The verification flow uses **Verilator** for linting and **Icarus Verilog**
+The verification flow uses **Verilator** for linting and coverage and **Icarus Verilog**
 (default) for simulation; **VC Static** provides the signoff lint.
 `VERILOG_SIMULATOR` (set in `run` / `run_all`) selects the simulator;
 Icarus Verilog is the one the regression uses.
@@ -469,6 +500,7 @@ cd sim/rtl_sim/run
 ./run bank_map_sweep        # any test under sim/rtl_sim/src/<name>.v, bench defaults
 ./run_all                   # every test in its builds, one iteration
 ./run_all 5                 # same, 5 iterations (different random seeds)
+./run_all -cov              # Verilator line / branch / toggle coverage
 ```
 
 A test passes when its log contains `SIMULATION PASSED`. `run_all` writes
@@ -478,6 +510,9 @@ and the summary to `log/summary.<iter>.log` (several iterations add
 `log/regressions_summary.log`); the summary carries a replay command
 `../bin/runsim -seed <N> <test>` per test — prefix it with the build's
 `SIM_EXTRA_DEFINES` to replay a non-default build.
+
+Coverage is 100 % of lines, branches and toggles; each waived point is argued in
+`sim/rtl_sim/run/waivers_cov.md`.
 
 ---
 
@@ -502,7 +537,7 @@ cp libraries/setup_lib_example.tcl libraries/setup_lib_default.tcl   # once, the
 ./run_check_reset_style            # PrimeTime reset-style check of results/<top>.gate.v
 ```
 
-Any `setup_<flavor>.tcl` under `libraries/` is a flavor; with an unknown
+Any `setup_<flavor>.tcl` under `libraries/` is a flavour; with an unknown
 one `./run_syn` stops and prints the list it found.
 
 The configurations are the nine of [Builds](#builds): `default`,
@@ -554,6 +589,6 @@ Outputs land in `synthesis/synopsys/results/`:
 
 ---
 
-## License
+## Licence
 
 BSD 3-Clause — see [`LICENSE`](../../LICENSE) at the repo root.

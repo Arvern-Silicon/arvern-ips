@@ -6,7 +6,7 @@
 
 *AHB-Lite subordinate driving up to sixteen APB4 completers, each in its own
 power-of-two window. The AHB response comes from flops only, so the completers
-stay off the AHB return path: the place for slow, simple peripherals.*
+stay off the AHB return path. It is the place for slow, simple peripherals.*
 
 ---
 
@@ -27,7 +27,7 @@ stay off the AHB return path: the place for slow, simple peripherals.*
 - [Repository layout](#repository-layout)
 - [Verification](#verification)
 - [Synthesis](#synthesis)
-- [License](#license)
+- [Licence](#licence)
 
 ---
 
@@ -46,8 +46,9 @@ Writes are not posted: the response to a write is the completer's, so an APB
 error reaches the AHB manager with the transfer that caused it. Every aRVern
 manager marks its transfers non-bufferable (`HPROT[2]` = 0), for which the AHB
 specification requires the write response to come from the final destination.
-An aRVern hart takes the ERROR as a resumable NMI with the faulting address in
-`marv_eaddr`.
+An aRVern hart takes an ERROR on its data port as a resumable NMI with the
+faulting address in `marv_eaddr` (an ERROR on an instruction fetch is the
+synchronous instruction access fault).
 
 `PCLK` is `HCLK`: the bridge and the completers share the clock. A divided or
 asynchronous APB clock, or a `PCLKEN`, is not supported: power is saved by
@@ -89,7 +90,7 @@ completer uses the bits of its own window.
 | Half-word at an odd address, or word with `HADDR[1:0]` ≠ 0 | none | ERROR (two cycles) |
 | `HTRANS` IDLE or BUSY, or `HSEL` low | none | OKAY, zero wait states |
 
-The ERROR response is the family's: `HREADYOUT` low with `HRESP` high, then
+The ERROR response follows the family's convention: `HREADYOUT` low with `HRESP` high, then
 `HREADYOUT` and `HRESP` high. `HRDATA` is 0 in both cycles, whatever the
 transfer's direction.
 
@@ -109,8 +110,7 @@ completer, and its document says what a failed access does.
 
 The address decode and the size and alignment checks run on the AHB address
 phase; the state machine and the attribute register take over from the next
-cycle. Only
-registers drive the AHB outputs: the state for `HREADYOUT` and `HRESP`, the
+cycle. Only registers drive the AHB outputs: the state for `HREADYOUT` and `HRESP`, the
 read data register for `HRDATA`. `HWDATA` is the one AHB signal that goes
 straight through, to `PWDATA`.
 
@@ -162,15 +162,18 @@ every transfer.
 `{HPROT[1], hsmode}` gives it to an AHB subordinate: `1,0` M-mode, `1,1`
 S-mode, `0,x` U-mode. In APB5 terms `psmode_o` is a one-bit `PAUSER`, with the
 same timing and stability rules. `pmaster_o` tells a completer which manager
-made the transfer: the aRVern Debug Module tags its system-bus accesses with
-`HMASTER` bit 3, so a completer with read side effects (a receive FIFO, for
+made the transfer: the aRVern core flags its Debug Module's system-bus accesses
+on the one-bit `data_hmaster_o`, which the SoC fabric places on `HMASTER` bit 3
+in the reference integrations (`M_HMASTER_TAG` / `M_NX_HMASTER_TAG` of
+`ahb_interconnect`; with the data port as manager ID 1, a debugger access
+carries `HMASTER` = `4'h9`), so a completer with read side effects (a receive FIFO, for
 example) can let a debugger read without disturbing it, as `apb_i2s` does. APB4
 has no manager ID; in APB5 terms `pmaster_o` is part of `PAUSER`. `PSTRB` follows
 `HSIZE` and `HADDR[1:0]` for writes and is 0 for reads.
 
 The bridge filters no privilege level: it carries the manager's mode to the
 completers unchanged, and a completer that must be protected checks it
-itself, as the family's AHB subordinates do (`apb_periph_example`'s `MDELEG`,
+itself, as the family's APB completers do (`apb_periph_example`'s `MDELEG`,
 `apb_gpio`'s `MDELEG`). A completer that ignores `PPROT` is open to
 every mode: keep it out of reach of less-privileged code by other means, such
 as a PMP region.
@@ -261,6 +264,24 @@ as a PMP region.
 ---
 
 ## Operation
+
+<details>
+<summary>New to APB? A slower bus behind a bridge</summary>
+
+APB is a simple peripheral bus: every transfer takes a SETUP cycle (`PSEL` high) and at
+least one ACCESS cycle (`PENABLE` high too), and a completer that needs more time holds
+`PREADY` low. The bridge turns one AHB transfer into one APB transfer, keeps the AHB
+manager waiting (`HREADYOUT` low) through the whole APB transfer, and answers it in the
+cycle after `PREADY`, because the AHB response comes only from the bridge's own flops. A completer that fails the
+transfer raises `PSLVERR`, and the bridge passes it on as an AHB ERROR.
+
+</details>
+
+![Animation of one AHB transfer crossing the bridge, cycle by cycle: a read with two completer wait states, a write that ends in PSLVERR, and an unmapped address answered without an APB transfer](anim/apb_bridge.gif "interactive:apb-bridge")
+
+*On the [documentation website](https://arvern-silicon.com/docs/ips/ahb_apb_bridge/) this figure is interactive: choose read or
+write, the completer's wait states and the outcome (OKAY, PSLVERR, unmapped, misaligned,
+too wide, IDLE), then step through the transfer cycle by cycle.*
 
 A word write, then a read, to completers with no wait states:
 
@@ -380,6 +401,6 @@ transfer's attributes.
 
 ---
 
-## License
+## Licence
 
 BSD 3-Clause — see [`LICENSE`](../../LICENSE) at the repo root.

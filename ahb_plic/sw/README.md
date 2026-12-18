@@ -9,7 +9,7 @@ source priorities, per-context enables and thresholds, the pending bits and the
 claim / complete handshake.*
 
 The hardware and its programming model are described in
-[doc/ahb_plic.md](../doc/ahb_plic.md).
+[doc/ahb_plic.md](https://arvern-silicon.com/docs/ips/ahb_plic/).
 
 ---
 
@@ -122,7 +122,8 @@ The configuration must match the RTL parameters of the PLIC instance (`NUM_SOURC
   and an aRVern hart takes the ERROR as a resumable NMI (`mncause = 0x80000003`) — not
   as a status code. The library cannot detect it beforehand: call each function only
   from a privilege allowed on the registers it touches. With `PRIV_CHECK_EN=0` the
-  fabric decides, and with `hsmode` tied 0 every privileged access counts as M-mode.
+  PLIC accepts every access (`ahb_interconnect` filters no privilege either), and with
+  `hsmode` tied 0 every privileged access counts as M-mode.
 - **Level-triggered gateway.** Every source is level-triggered; there is no
   edge-triggered mode. The pending bit is set while the line is high and the source is
   not in service, and only a claim clears it. A claim marks the source in service;
@@ -137,9 +138,9 @@ The configuration must match the RTL parameters of the PLIC instance (`NUM_SOURC
   own claim returned, on the same context: completing an ID claimed elsewhere releases a
   source still being serviced. A completion of a source that is not enabled for the
   context is ignored by the PLIC and leaves the source in service, so **complete before
-  disabling** a source. `plic_dispatch()` does claim, handler call, complete in that
-  order and completes only a non-zero claim. A source at priority 0 is never delivered
-  nor claimed; its pending bit stays set until its priority is raised and it is claimed.
+  disabling** a source. `plic_dispatch()` claims, calls the handler, then completes, and
+  completes only a non-zero claim. A source at priority 0 is neither delivered nor
+  claimed; its pending bit stays set until its priority is raised and it is claimed.
 - **Enables are read-modify-write.** One enable word holds 32 sources of one context. An
   M-mode and an S-mode program that both edit the same S-context word must serialise
   their edits.
@@ -159,7 +160,7 @@ The configuration must match the RTL parameters of the PLIC instance (`NUM_SOURC
 | Contexts | `plic_enable`, `plic_disable`, `plic_is_enabled`, `plic_set_threshold`, `plic_get_threshold` |
 | Claim / complete | `plic_claim`, `plic_complete` (inline: one load / one store), `plic_dispatch` |
 
-`ahb_plic.h` documents each function; [doc/ahb_plic.md](../doc/ahb_plic.md) describes the
+`ahb_plic.h` documents each function; [doc/ahb_plic.md](https://arvern-silicon.com/docs/ips/ahb_plic/) describes the
 registers behind them.
 
 ---

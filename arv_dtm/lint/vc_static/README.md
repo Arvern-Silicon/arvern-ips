@@ -1,6 +1,6 @@
 # VC Static Lint — arv_dtm
 
-Signoff-grade structural lint for arv_dtm. Separate from and additional to the
+Signoff-grade structural lint for arv_dtm. It complements the
 Verilator lint in `sim/rtl_sim/run/run_lint`; neither replaces the other.
 
 ## Usage
@@ -28,9 +28,9 @@ The config table is `sim/rtl_sim/bin/rtl_configs.py`, the single source of
 truth shared with the Verilator lint sweep (where one exists); each entry
 names the top module and the parameter overrides to elaborate. The
 translation to Tcl is `sim/rtl_sim/bin/gen_rtl_params.py`, which also emits
-the `RTL_PARAM_*` values that `rules.tcl` and `waivers.tcl` branch on — reset
-style above all, since the two reset rules are mutually exclusive and the
-`sync_rst` configs need the opposite one from the defaults.
+the `RTL_PARAM_*` values that `rules.tcl` and `waivers.tcl` branch on. Reset style matters most:
+the two reset rules are mutually exclusive, and the
+`*_syncrst` configs need the opposite one from the defaults.
 
 Configs (`./run_vclint -list_configs`):
 
@@ -61,7 +61,7 @@ cannot read stale where its RTL is not elaborated. Two need a mention:
   cJTAG activation counter. The rule claims those counter bits are unaffected
   by any input; the RTL and the hardware say otherwise (the counters are what
   time the sync byte and the 24-bit GRL phase, and both links work on real
-  boards). The population — bits `[3]` upward only, never `[2:0]`, and "dead
+  boards). The reported set — bits `[3]` upward only, never `[2:0]`, and "dead
   loads" that are all `.en_i(1'b1)` pins — reads as a depth-limited traversal
   of the increment carry chain. Waived by tag, scoped to the two modules, with
   the reasoning in `waivers.tcl`. If a future tool version stops reporting it,
@@ -77,7 +77,8 @@ and is not meant to, under `-raw` or under `-top <submodule>`.
 
 ## Policy files
 
-- `rules.tcl` — per-tag enable/disable. Copied **verbatim** from
-  `arvern/lint/vc_static/rules.tcl` and identical in every IP; it is house
+- `rules.tcl` — per-tag enable/disable, identical in every IP and derived
+  from `arvern/lint/vc_static/rules.tcl` (the core's copy additionally
+  enables `CODING_PARAMETER_NOT_USED` for `-lang` runs); it is house
   policy, not design-specific. Keep the copies in step.
 - `waivers.tcl` — design waivers for this IP, commented in place.

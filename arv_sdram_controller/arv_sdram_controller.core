@@ -1,0 +1,50 @@
+CAPI=2:
+
+# ----------------------------------------------------------------------------
+#          _    _           Family:    aRVern System IPs
+#         / \__/ \          File:      arv_sdram_controller.core
+#        /   /\   \         --------------------------------------------
+#    ===/   /=========      Copyright: (c) 2026, aRVern-dev
+#      /   / RV \   \       Contact:   arvernsilicon@gmail.com
+#     /___/______\___\      GitHub:    https://github.com/Arvern-Silicon
+#
+# SPDX-License-Identifier: BSD-3-Clause
+# ----------------------------------------------------------------------------
+# FuseSoC manifest for external integration — see ahb_rom_controller.core
+# for the usage pattern.  Native sim flow is under sim/rtl_sim/.
+# ----------------------------------------------------------------------------
+
+name: arvern:ips:arv_sdram_controller:1.0.0
+description: SDR SDRAM controller (x16, 1 or 2 chips) with 1-4 request/burst ports and an AHB-Lite port.
+
+filesets:
+  rtl:
+    file_type: verilogSource
+    files:
+      - rtl/verilog/arv_sdram_fifo.v
+      - rtl/verilog/arv_sdram_engine.v
+      - rtl/verilog/arv_sdram_regs.v
+      - rtl/verilog/arv_sdram_controller.v
+      - rtl/verilog/arv_sdram_ahb_port.v
+    depend:
+      - arvern:ips:arv_primitives:1.0.0
+
+  lint_waivers:
+    files:
+      - sim/rtl_sim/run/waivers.vlt: {file_type: vlt}
+
+targets:
+  default: &default
+    filesets: [rtl]
+
+  lint:
+    filesets: [rtl, lint_waivers]
+    flow: lint
+    flow_options: {tool: verilator}
+    toplevel: arv_sdram_controller
+
+  lint_ahb_port:
+    filesets: [rtl, lint_waivers]
+    flow: lint
+    flow_options: {tool: verilator}
+    toplevel: arv_sdram_ahb_port

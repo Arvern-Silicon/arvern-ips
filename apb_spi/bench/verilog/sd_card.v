@@ -21,7 +21,9 @@
 //     shall be aligned with 8-clock cycle boundary").
 //   - CMD0 (CRC 0x95 required), CMD8 (R7, CRC 0x87 required), CMD55 and
 //     ACMD41 (idle for sd_acmd_busy tries), CMD58 (R3, CCS = 1), CMD17 /
-//     CMD18 (block reads: sd_nac bytes of 0xFF, then 0xFE, 512 bytes, CRC),
+//     CMD18 (block reads: sd_nac bytes of 0xFF, then 0xFE, 512 bytes, their
+//     CRC-16), sd_bad_blk: the n-th block sent (from 1; 0 none) goes out with
+//     one data byte inverted and the CRC-16 of the true data, as a line error,
 //     CMD12 (one stuff byte with MSB 0, R1, busy), CMD24 / CMD25 (token 0xFE
 //     / 0xFC, data, CRC, data response 0xE5, sd_busy busy bytes; 0xFD stops
 //     a multi-block write, busy starting one byte later), any other command
@@ -54,12 +56,15 @@ integer     sd_blk;                            // block of a read or write
 integer     sd_wn;                             // write data bytes received
 reg         sd_sel;                            // selected
 integer     sd_ncmd;                           // commands received
+integer     sd_bad_blk;                        // the read data block sent with an error (from 1; 0 none)
+integer     sd_rd_blks;                        // read data blocks sent
 integer     i_sd;
 
 initial
   begin
      for (i_sd = 0; i_sd < SD_BLKS * 512; i_sd = i_sd + 1)
        sd_mem[i_sd] = (i_sd * 7 + (i_sd >> 9) * 13) & 8'hFF;
+     sd_bad_blk = 0; sd_rd_blks = 0;
      sd_reset_card;
   end
 
@@ -102,12 +107,22 @@ endtask
 
 task sd_block;
    input integer blk;
-   integer i;
+   integer i, k;
+   reg [7:0]  b;
+   reg [15:0] crc;                            // CRC-16-CCITT, x^16 + x^12 + x^5 + 1, from 0
    begin
+      sd_rd_blks = sd_rd_blks + 1;
       sd_fill(sd_nac);
       sd_put(8'hFE);
-      for (i = 0; i < 512; i = i + 1) sd_put(sd_mem[(blk % SD_BLKS) * 512 + i]);
-      sd_put(8'h00); sd_put(8'h00);           // CRC16 (CRC-off mode: not checked)
+      crc = 16'h0000;
+      for (i = 0; i < 512; i = i + 1)
+        begin
+           b = sd_mem[(blk % SD_BLKS) * 512 + i];
+           for (k = 7; k >= 0; k = k - 1)
+             crc = {crc[14:0], 1'b0} ^ ((crc[15] ^ b[k]) ? 16'h1021 : 16'h0000);
+           sd_put((sd_rd_blks == sd_bad_blk && i == 100) ? ~b : b);
+        end
+      sd_put(crc[15:8]); sd_put(crc[7:0]);
    end
 endtask
 

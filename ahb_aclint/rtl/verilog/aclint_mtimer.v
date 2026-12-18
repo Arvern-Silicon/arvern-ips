@@ -64,6 +64,7 @@ module  aclint_mtimer #(
     input  wire                      hclk_aon_en_i,       // From the SoC oscillator controller. Deasserted synchronously one edge BEFORE the clock stops;
                                                           // asserted asynchronously on wake, before it restarts.
     input  wire                      scan_mode_i,         // 1 = scan/test mode; see aclint_lf_tick. Tie LOW functionally.
+    input  wire                      dbg_stoptime_i,      // MTIME held while high (the core's debug stop-time); any clock domain
 
 // GENERIC REGISTER-BANK INTERFACE (from top-level decoder)
     input  wire                      reg_sel_i,           // Access in flight to this sub-component
@@ -247,6 +248,7 @@ aclint_mtimer_count_lf #(
     .resetn_lf_i        ( resetn_lf_use    ),
 
     .lf_en_i            ( lf_en            ),
+    .stop_i             ( dbg_stoptime_i   ),
     .mtimecmp_i         ( mtimecmp_cmp     ),
     .load_req_i         ( load_req         ),
     .load_val_i         ( load_val         ),

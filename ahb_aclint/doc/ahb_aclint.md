@@ -38,7 +38,7 @@ and can restart the oscillator — while the rest of the chip is asleep.*
   - [Constraint-protected, not protocol-protected](#constraint-protected-not-protocol-protected)
 - [Verification and signoff](#verification-and-signoff)
   - [Lint conventions](#lint-conventions)
-- [License](#license)
+- [Licence](#licence)
 
 ---
 
@@ -71,6 +71,7 @@ ahb_aclint #(
     .resetn_lf_i      ( resetn_lf    ),   // sync-deassert on clk_lf_i
     .hclk_aon_en_i    ( osc_clk_en   ),   // arv_osc_ctrl clk_en_o: falls 1 edge before the clock stops; tie 1 if it never stops
     .scan_mode_i      ( scan_mode    ),   // DFT test mode; 0 functionally
+    .dbg_stoptime_i   ( stoptime     ),   // the core's dbg_stoptime_o; 0 if MTIME runs on in Debug Mode
     .hclk_en_o        ( aclint_hclk_en ),
 
     // AHB-Lite subordinate
@@ -97,6 +98,7 @@ ahb_aclint #(
 | `hclk_aon_i` | same net as `hclk_i` | no clock gating |
 | `hclk_aon_en_i` | `1'b1` | `hclk_aon_i` never stops |
 | `scan_mode_i` | `1'b0` | functional mode (route the chip's scan mode when there is a DFT flow) |
+| `dbg_stoptime_i` | `1'b0` | MTIME runs on while the core is halted (wire the core's `dbg_stoptime_o` to hold it) |
 | `mtimer_wake_lf_o` | unconnected | nothing to wake |
 | `hprot_i` / `hsmode_i` | wire them | ignored when `PRIV_CHECK_EN=0` |
 | `resetn_lf_i` | `1'b1` only with `LF_SYNC_EN=1` | nothing is clocked by `clk_lf_i` in that mode; otherwise it is a real reset (see [Resets](#resets)) |
@@ -144,8 +146,8 @@ SETSSIP(1) = 1;    /* pulse S-software IRQ on hart 1; reads return 0     */
 
 ### Address map
 
-16-bit window matching the SiFive CLINT layout (ACLINT 1.0-rc4 §1.1, Table 2),
-so a CLINT-compatible map at `0x0200_0000` is drop-in.
+The IP decodes a 16-bit window that matches the SiFive CLINT layout (ACLINT
+1.0-rc4 §1.1, Table 2), so it drops into a CLINT-compatible map at `0x0200_0000`.
 
 | Offset          | Bank   | Notes |
 |-----------------|--------|-------|
@@ -176,10 +178,23 @@ Single-cycle, no back-pressure. Write `1` to assert, `0` to clear.
 
 ### MTIMER — MTIME and MTIMECMP
 
+<details>
+<summary>New to machine timers? A counter and an alarm</summary>
+
+`MTIME` is a 64-bit counter that ticks at a fixed rate, independent of the processor
+clock, so software can tell time even while the core sleeps. Each hart has an alarm,
+`MTIMECMP`: while `MTIME ≥ MTIMECMP` the hart's timer interrupt (MTIP) is raised. To be
+woken in a millisecond, software reads `MTIME`, adds a millisecond's worth of ticks and
+writes the sum to `MTIMECMP`; the handler then writes the next deadline. 64 bits never
+wrap in practice, but a 32-bit hart reads and writes them in two halves, and that is
+where the rules below come from.
+
+</details>
+
 | Offset            | Register            | Behaviour |
 |-------------------|---------------------|-----------|
 | `0x0000 + 8*hart` | `MTIMECMP_LO[hart]` | RW, reset all-ones (disarmed). A separate register from HI: MTIP follows a write to it within one `hclk`, the wake comparator up to two LF periods later. |
-| `0x0004 + 8*hart` | `MTIMECMP_HI[hart]` | RW, reset all-ones. As LO — a LO/HI pair is **not** applied together; see the three-store sequence below. |
+| `0x0004 + 8*hart` | `MTIMECMP_HI[hart]` | RW, reset all-ones. Same timing as LO; a LO/HI pair is **not** applied together; see the three-store sequence below. |
 | `0x7FF8`          | `MTIME_LO`          | RW, reset `0`. A read also snapshots HI for the next read. |
 | `0x7FFC`          | `MTIME_HI`          | RW, reset `0`. A read returns the snapshot taken by the last `MTIME_LO` read. |
 
@@ -210,9 +225,9 @@ Four rules for firmware:
 
 2. **The LO/HI shadow is shared by all readers.** A second manager, or an ISR
    preempting main code, that reads `MTIME_LO` between another reader's LO and HI
-   silently re-targets the shadow. The values only differ across a 2^32-tick
-   boundary — about 1.5 days at 32 kHz — so this is a correctness requirement,
-   not a likelihood: serialise the pair, or use the retry idiom. `csrr time` uses
+   silently re-targets the shadow. The two values differ only across a 2^32-tick
+   boundary (about 1.5 days at 32 kHz), so the error is rare, but it is a
+   correctness bug all the same: serialise the pair, or use the retry idiom. `csrr time` uses
    a separate snapshot and never disturbs the MMIO shadow; on a single hart the
    only hazard is an ISR that reads `MTIME_LO` between main code's two reads.
 
@@ -233,8 +248,8 @@ Four rules for firmware:
    the read-back until it reflects the write is the portable barrier. On aRVern
    a `FENCE` that names an I/O bit (a bare `fence` included) between the two
    holds the read until the write has completed on the bus, so `sw` → `fence` →
-   `csrr time` works here; `fence rw,rw` does not. An implementation property,
-   not an ISA guarantee. A boot-time concern only.
+   `csrr time` works here; `fence rw,rw` does not. This is an implementation
+   property, not an ISA guarantee, and it matters only at boot.
 
 **Writing MTIMECMP is not atomic**, and unlike an MTIME write (rule 3) nothing
 merges the pair: the two halves are separate registers read straight by the MTIP
@@ -249,9 +264,52 @@ edge between the two stores can show it a mixed pair for one LF period: a spurio
 oscillator restart at most, never a missed wake, and nothing at all with the
 three-store sequence.
 
+![Animation of an MTIMECMP update from a 32-bit hart: with two stores in the wrong order the intermediate comparand falls below MTIME and raises a spurious timer interrupt; the three-store sequence never does](anim/mtimecmp_write.gif "interactive:mtimecmp-write")
+
+*On the [documentation website](https://arvern-silicon.com/docs/ips/ahb_aclint/) this figure is interactive: move the deadline earlier or
+later with each store order and watch MTIP.*
+
 **MTIMECMP read-back** returns the register as written — single-cycle, and it
 matches the most recently issued write even before the wake comparator's copy has
 taken it.
+
+#### Debug stop-time
+
+`dbg_stoptime_i`, wired to the core's `dbg_stoptime_o` (the hart in Debug Mode
+with `dcsr.stoptime=1`), holds MTIME, so software paced by MTIME does not count
+a debugger halt as elapsed time. The RISC-V Debug Specification 1.0 allows it
+and does not require it: "While all harts have stoptime=1 and are in Debug
+Mode, mtime is allowed to stop incrementing."
+
+- **Latency.** The level enters the counter's clock through a two-flop
+  synchroniser. With `LF_SYNC_EN=0` the count can still advance up to two LF
+  counts after the hart halts (about 61 µs at 32.768 kHz), and MTIP or the wake
+  may still assert in that window; the count restarts with the same latency
+  after the hart resumes. With `LF_SYNC_EN=1` the hold is in place two `hclk_aon_i` cycles after
+  the request, before the next tick. A halt of N LF periods takes N ± 1 counts
+  out of MTIME; a halt shorter than one LF period (a single step) takes out one
+  count or none.
+- **What follows the held count.** Reads, the Zicntr `time` snapshot, MTIP and
+  the LF wake all see the held value: MTIMECMP at or below it keeps MTIP
+  asserted, above it keeps it low.
+- **Writes.** A write to MTIME during the hold lands and reads back exactly, so a
+  debugger can still set the time while the hart is halted; MTIMECMP writes take
+  effect as usual.
+- **Wall-clock time.** Held MTIME lags every other timebase by the halted time;
+  it is the time the program has run, not the time of day.
+- **Several harts.** MTIME is shared, and the specification allows the stop
+  only while *all* harts are halted with `stoptime=1`: drive the input with the
+  AND of the harts' `dbg_stoptime_o` (registered), or tie it low. The IP has no
+  per-hart freeze of `time`.
+- **The source** must be glitch-free (a registered level, or a function of
+  registered levels that cannot pulse), since every edge it makes is sampled.
+  With `LF_SYNC_EN=0` the synchroniser sits in the always-on LF domain: a core in
+  a switchable power domain needs an isolation clamp to 0 on this net.
+- **Debuggers.** `dcsr.stoptime` resets to 1 in the aRVern core, so every halt
+  holds MTIME without any debugger set-up. A debugger that wants MTIME to run on
+  while halted clears it (e.g. `reg dcsr` with bit 9 clear in OpenOCD), and
+  clears it again after every hart reset. Cores whose `stoptime` resets to 0 need the opposite
+  write before the hold takes effect.
 
 ### SSWI — supervisor software interrupts
 
@@ -259,8 +317,8 @@ taken it.
 |----------|-----------------|-----------|
 | `4*hart` | `SETSSIP[hart]` | **Write-only, edge, no state.** Writing `1` emits a one-cycle pulse on `irq_s_software_o[hart]` (back-to-back writes to the same hart merge into one longer pulse; the core sets SSIP on it, so this is equivalent); writing `0` does nothing; reads return `0`. |
 
-As ACLINT 1.0-rc4 §4.2: the receiving hart clears its own `sip.SSIP`, there is
-no level here to clear. Because the pulse can be emitted while the target hart's
+As ACLINT 1.0-rc4 §4.2 specifies, the receiving hart clears its own `sip.SSIP`;
+there is no level here to clear. Because the pulse can be emitted while the target hart's
 clock is gated, the consumer must be able to wake on it combinationally (in
 aRVern, `wfi_wakeup_live_o`).
 
@@ -310,7 +368,8 @@ on the hart, for example). `hprot_i` / `hsmode_i` are then ignored but stay wire
 
 ### Wait states
 
-Cycles with `hreadyout_o` low, beyond the single-cycle transfer. **R** is the
+The table counts the cycles with `hreadyout_o` low beyond the single-cycle
+transfer. **R** is the
 number of `hclk_aon_i` cycles per `clk_lf_i` period (a few thousand for a
 32.768 kHz crystal). The **mirror** is the hclk-side copy of MTIME that every read
 returns, refreshed after each LF edge.
@@ -346,11 +405,11 @@ which is the AHB-Lite rule for the selected subordinate. A fabric that lowers
 `hready_i` there stretches the SSIP pulse into a level and repeats the ERROR's
 first cycle after its second.
 
-Two effects cost no bus cycles but are worth knowing: a **MTIMECMP** write
-reaches the wake comparator up to two LF periods later, and a **MTIME** write
+Two effects cost no bus cycles but are worth knowing: an **MTIMECMP** write
+reaches the wake comparator up to two LF periods later, and an **MTIME** write
 reaches the counter two to three LF periods later (a quiet tick, a launch tick,
 then the LF edge that consumes it), with reads served from the pending value
-meanwhile. MTIP itself reacts to a MTIMECMP write in **one hclk cycle**, because
+meanwhile. MTIP itself reacts to an MTIMECMP write in **one hclk cycle**, because
 it is compared against the register as written rather than the wake comparator's
 copy.
 
@@ -400,6 +459,7 @@ Out-of-range parameters trigger a simulation-time `$fatal` inside a
 | in | `resetn_lf_i` | 1 | Active-low reset for the LF domain. Unused when `LF_SYNC_EN=1` — tie high |
 | in | `hclk_aon_en_i` | 1 | Oscillator controller: `hclk_aon_i` is, or is about to be, running. Must de-assert **one rising edge before** the clock stops — see [`hclk_aon_en_i`](#hclk_aon_en_i--telling-the-ip-its-clock-is-going-away) |
 | in | `scan_mode_i` | 1 | DFT test mode. Low functionally |
+| in | `dbg_stoptime_i` | 1 | MTIME held while high: the core's `dbg_stoptime_o` (`dcsr.stoptime` in Debug Mode). Any clock domain — see [Debug stop-time](#debug-stop-time) |
 | out | `hclk_en_o` | 1 | Combinational clock-gate request for `hclk_i` |
 | in | `hsel_i` | 1 | Subordinate select |
 | in | `haddr_i` | 16 | Byte address |
@@ -559,7 +619,7 @@ that programmed the deadline, so disarming is the coherent choice.
 
 An asynchronous assertion is untimed against the other domain, so one sample can
 tear at the instant it lands; each case is a one-period event with no lasting
-state. `hresetn_i` landing in the LF sampling window can tear a MTIME load being
+state. `hresetn_i` landing in the LF sampling window can tear an MTIME load being
 taken on that edge, and can leave `mtimer_wake_lf_o` wrong for one LF period
 (the wake comparator's copy of MTIMECMP goes to all-ones mid-compare — a
 spurious oscillator restart at most). `resetn_lf_i` landing on a tick can give
@@ -837,7 +897,9 @@ Two comparators against two copies of MTIMECMP, deliberately:
 
 - **`irq_m_timer_o`** compares the read view against the hclk-side register —
   exactly the two values firmware reads back, so MTIP cannot contradict a read.
-  Both operands are `hclk_aon_i`, so it needs no synchroniser and reacts to a
+  Both operands are on the hclk clock (the MTIMECMP register and a pending MTIME
+  write on the gated `hclk_i`, the mirror on `hclk_aon_i`), so it needs no
+  synchroniser and reacts to a
   write in one cycle. An LF-sourced MTIP would instead show the old deadline as
   met for the LF period a write takes to cross, and a handler that reprograms
   then MRETs would re-trap.
@@ -846,8 +908,8 @@ Two comparators against two copies of MTIMECMP, deliberately:
   hclk-derived signal. Built only under `LF_SYNC_EN=0`; held asserted otherwise,
   since MTIME then runs on `hclk_aon_i` and the clock must never stop.
 
-They disagree for the duration of a write — bounded and self-correcting: a WFI'd
-hart wakes, finds nothing pending, re-sleeps. A stale mirror can only
+They disagree for the duration of a write — bounded and self-correcting: a hart in
+WFI wakes, finds nothing pending, re-sleeps. A stale mirror can only
 under-report, so it may delay MTIP but never invent one.
 
 The LF comparator is registered (a 64-bit compare glitches while it settles, and
@@ -881,6 +943,13 @@ from `constraints.tcl`; the
 [`chip_example`](https://github.com/Arvern-Silicon/arvern-soc/tree/main/asic/chip_example)
 SoC shows the form.
 
+`dbg_stoptime_i` is a third crossing with `LF_SYNC_EN=0`: it is launched by the
+core's flops and synchronised inside the IP. At chip level false-path the path
+into the synchroniser's first stage (`-to` the `meta_q` register of
+`u_count_lf/u_stop_sync`, or `-through` the ACLINT's `dbg_stoptime_i` pin), never
+`-from` the core's flops: the same net may feed other blocks that time it
+synchronously.
+
 ---
 
 ## Verification and signoff
@@ -889,6 +958,7 @@ SoC shows the form.
 cd sim/rtl_sim/run
 ./run_all                 # default-config regression + coverage report
 ./run_all -sweep          # every test x every config + coverage gate
+./run_lint                # Verilator, RTL defaults + .core manifest check
 ./run_lint  -sweep        # Verilator, all configs
 ../bin/runsim <test>      # one test
 
@@ -904,14 +974,16 @@ All four gates must pass:
 | Gate | Criterion |
 |---|---|
 | Simulation sweep | 0 failed, 0 inconclusive, and all mandatory coverage bins hit |
-| Verilator lint | 0 warnings, all configs; `ahb_aclint.core` lists exactly the files of `filelist.f` (`run_lint` checks) |
+| Verilator lint | 0 warnings, all configs; `ahb_aclint.core` lists exactly the files of `filelist.f` (checked by `./run_lint` without `-sweep`) |
 | VC Static lint | 0 errors, 0 warnings, **0 stale waivers**, all configs |
 | Synthesis | 0 timing violations, **0 unconstrained endpoints**, 0 DFT violations |
 
-`sim/rtl_sim/bin/rtl_configs.py` is the single config set, shared by the
-simulation sweep, both lint sweeps and synthesis, so a config cannot mean one
-thing to one flow and something else to another. `sim_configs.py` adds the
-sim-only axes (clock ratio, duty cycle).
+`sim/rtl_sim/bin/rtl_configs.py` is the RTL parameter set shared by both lint
+sweeps and synthesis, so a config cannot mean one thing to one flow and
+something else to another. The simulation sweep has its own table,
+`sim/rtl_sim/bin/sim_configs.py` (bench defines and a test list per config),
+which also carries the sim-only clock-ratio axis; the duty cycle is varied
+inside `mtimer_lf_duty`.
 
 **The `clk_lf_i : hclk_i` ratio is a sweep axis, and the dangerous end is the
 FAST one** — a slow LF trivially satisfies the phase requirement. The default
@@ -926,8 +998,9 @@ that a transfer or time request never stays pending with `hclk_aon_en_i` low
 silently), that `time_gnt_o` and the SSIP pulse are never emitted with
 `hclk_en_o` low, and that no output is X after reset.
 
-Tests that opt out of a config report **SKIP**, not a pass — the four LF-domain
-tests skip under `LF_SYNC_EN=1`, where the hardware they exercise is not built.
+Tests that opt out of a config report **SKIP**, not a pass — the five LF-domain
+tests (`mtimer_cmp_boundary`, `mtimer_cmp_sleep_hold`, `mtimer_deep_sleep`,
+`mtimer_deep_sleep_zero_edge`, `mtimer_tick_stress`) skip under `LF_SYNC_EN=1`, where the hardware they exercise is not built.
 A test that produces no verdict at all reports **INCONCLUSIVE** and fails the
 sweep.
 
@@ -945,6 +1018,6 @@ accept a forward reference; VC Static and Design Compiler reject it.
 
 ---
 
-## License
+## Licence
 
 BSD 3-Clause — see [`LICENSE`](../../LICENSE) at the repo root.

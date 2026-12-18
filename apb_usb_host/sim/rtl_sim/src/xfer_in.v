@@ -21,7 +21,7 @@
 //                      the status stage completes, XFER_BUSY falls, RESULT
 //                      OK, XFER_DONE, and polling resumes (a report is
 //                      delivered). Requests: GET_DESCRIPTOR of the device
-//                      (wLength 18, 16, 24), string 2 (28 bytes), a 16-byte
+//                      (wLength 18, 16, 65535, 24), string 2 (28 bytes), a 16-byte
 //                      string (wLength 24: 8, 8, then a zero-length packet)
 //                      and the HID report descriptor (63 bytes). XFER_NEXT
 //                      while XFER.PKT is clear is ignored.
@@ -250,6 +250,9 @@ initial
       // DEVICE, wLength 16: the stage ends after wLength bytes on a full
       // packet, no further IN (the model STALLs an IN beyond the data)
       xi_in(32'h0100_0680, 32'h0010_0000, dev.R_DEV, -1, 0.0, 1'b0);
+
+      // DEVICE, wLength 65535: the stage ends on the descriptor's short packet
+      xi_in(32'h0100_0680, 32'hFFFF_0000, dev.R_DEV, -1, 0.0, 1'b0);
 
       // DEVICE, wLength 24 (a multiple of 8, longer than the descriptor):
       // 8, 8, then a short packet of 2

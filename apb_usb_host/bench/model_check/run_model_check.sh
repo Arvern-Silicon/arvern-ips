@@ -4,8 +4,13 @@
 # SPDX-License-Identifier: BSD-3-Clause
 #----------------------------------------------------------------------------
 # Validates the usb_ls_dev device model against the nand2mario usb_hid_host
-# core (Icarus Verilog). One simulation per scenario; the core's sources are
-# referenced in place, never copied.
+# core (Icarus Verilog), in the version adapted for the aRVern Tang Console
+# (split D+/D- pads, 12 MHz clock enable). One simulation per scenario.
+#
+# The core is not part of this repository. Set USB_HID_HOST_DIR to a folder
+# holding usb_hid_host.v and usb_hid_host_rom.v; without it, the script takes
+# the adapted files from the arvern-soc history (the commit before they were
+# replaced by apb_usb_host) into $OUT_DIR/usb_hid_host.
 #
 #   ./run_model_check.sh              all scenarios
 #   ./run_model_check.sh kbd pad      the named scenarios
@@ -19,8 +24,11 @@ set -u
 
 HERE=$(cd "$(dirname "$0")" && pwd)
 BENCH=$HERE/../verilog
-CORE=$HERE/../../../../arvern-soc/fpga/sipeed_tang_console_138k/rtl/verilog/usb_hid_host
 OUT=${OUT_DIR:-$HERE/build}
+SOC=$HERE/../../../../arvern-soc
+SOC_REV=b177adf^
+SOC_PATH=fpga/sipeed_tang_console_138k/rtl/verilog/usb_hid_host
+CORE=${USB_HID_HOST_DIR:-$OUT/usb_hid_host}
 ALL="kbd mouse pad fast slow delay"
 
 DUMP=""
@@ -33,8 +41,16 @@ for a in "$@"; do
 done
 [ -z "$SCENS" ] && SCENS=$ALL
 
+if [ -z "${USB_HID_HOST_DIR:-}" ] && [ ! -f "$CORE/usb_hid_host.v" ]; then
+  mkdir -p "$CORE"
+  for f in usb_hid_host.v usb_hid_host_rom.v; do
+    git -C "$SOC" show "$SOC_REV:$SOC_PATH/$f" > "$CORE/$f" 2>/dev/null || {
+      rm -f "$CORE/$f"
+      echo "cannot take $f from the arvern-soc history; set USB_HID_HOST_DIR"; exit 2; }
+  done
+fi
 for f in "$CORE/usb_hid_host.v" "$CORE/usb_hid_host_rom.v"; do
-  if [ ! -f "$f" ]; then echo "missing $f"; exit 2; fi
+  if [ ! -f "$f" ]; then echo "missing $f (set USB_HID_HOST_DIR)"; exit 2; fi
 done
 
 mkdir -p "$OUT"

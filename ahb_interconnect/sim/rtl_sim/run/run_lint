@@ -29,6 +29,14 @@ verilator --lint-only -Wall -Wpedantic --top ahb_interconnect_fused waivers_fuse
 echo ""
 echo ""
 echo " ======================================================"
+echo "|         LINT:  Executable-manager split              |"
+echo " ======================================================"
+echo ""
+verilator --lint-only -Wall -Wpedantic --top ahb_x_split waivers_x_split.vlt -f submit_lint.f
+
+echo ""
+echo ""
+echo " ======================================================"
 echo "|         LINT:  Parameter corner sweep                |"
 echo " ======================================================"
 echo ""
@@ -54,6 +62,8 @@ lint_at ahb_interconnect_fused   waivers_fused.vlt   -GNR_M=15
 lint_at ahb_interconnect_fused   waivers_fused.vlt   -GNR_S_X_ROM=0
 lint_at ahb_interconnect_fused   waivers_fused.vlt   -GNR_S_X_ROM=0 -GX_SRAM_B_APH_REG=1 -GASYNC_RST_EN=0
 lint_at ahb_interconnect_fused   waivers_fused.vlt   -GX_SRAM_B_APH_REG=1 -GFIXED_B_PRIO=1
+lint_at ahb_x_split              waivers_x_split.vlt -GHAUSER_W=4
+lint_at ahb_x_split              waivers_x_split.vlt -GASYNC_RST_EN=0
 rm -f lint_sweep.log
 echo ""
 [ $lint_sweep_fail -eq 0 ] && echo "LINT SWEEP PASSED" || echo "LINT SWEEP FAILED"

@@ -14,7 +14,9 @@
 //                      CMD.XFER_ABORT right after XFER_START, after the
 //                      SETUP before the first IN, with XFER.PKT set between
 //                      IN packets, right after an XFER_NEXT, at the start of
-//                      an OUT stage, between OUT packets, and in a status
+//                      an OUT stage (also with XFER_START in the same
+//                      write: refused, RESULT stays ABORTED), between OUT
+//                      packets, and in a status
 //                      stage the device NAKs (OUT and IN): RESULT ABORTED,
 //                      XFER_DONE, XFER_BUSY low, the port in RUN and polling
 //                      resumed (a report is delivered). Then CMD.RESTART, a
@@ -169,8 +171,15 @@ endtask
 // boundary (the doc gives no bound: 5 ms, a few frames), XFER_BUSY low,
 // the port in RUN, polling resumed
 task xa_abort;
+   xa_abort_cmd(K_XFER_ABORT);
+endtask
+
+// The same, the abort written as cmd (XFER_START with it is refused: the
+// transfer ending in that cycle keeps RESULT ABORTED)
+task xa_abort_cmd;
+   input [31:0] cmd;
    begin
-      wr(R_CMD, K_XFER_ABORT);
+      wr(R_CMD, cmd);
       xa_wait(I_XFER_DONE, 5.0, xa_p);
       chk((xa_p & I_XFER_DONE) != 0,   "XFER_DONE after XFER_ABORT");
       rdv(R_XFER, xa_v);
@@ -240,6 +249,13 @@ initial
       xa_wait_pkt(20.0);
       xa_abort;
       chk(dev.ctl_out_cnt == 0,        "no OUT data sent after an abort at the stage start");
+
+      // OUT stage start, XFER_ABORT and XFER_START in one write
+      xa_start(32'h0200_0921, 32'h000C_0000);
+      xa_wait_pkt(20.0);
+      xa_abort_cmd(K_XFER_ABORT | K_XFER_START);
+      rdv(R_STATUS, xa_v);
+      chk(!f_xbusy(xa_v),              "the XFER_START written with the abort starts nothing");
 
       // Between OUT packets: the first of two accepted
       xa_start(32'h0200_0921, 32'h000C_0000);

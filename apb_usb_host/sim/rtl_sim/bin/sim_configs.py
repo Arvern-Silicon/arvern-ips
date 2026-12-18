@@ -42,6 +42,7 @@ DEFAULT_TESTS = [
     "irq_w1c",
     "reset_in_operation",
     "diag_counters",
+    "diag_saturate",
     # Port state machine
     "attach_debounce",
     "fs_device",
@@ -49,6 +50,7 @@ DEFAULT_TESTS = [
     "ctrl_en_states2",
     "restart_cmd",
     "restart_cmd2",
+    "restart_race",
     "detach_attach",
     "detach_attach2",
     "keepalive_idle",
@@ -62,7 +64,9 @@ DEFAULT_TESTS = [
     "enum_attempts",
     "enum_progress",
     "enum_optional",
+    "enum_optional2",
     "enum_lost_ack",
+    "dev_fields",
     # Polling, transactions, report buffer
     "poll_rate",
     "poll_errors",
@@ -70,6 +74,7 @@ DEFAULT_TESTS = [
     "poll_toggle",
     "report_buffer",
     "bus_busy",
+    "pid_errors",
     "dev_timing",
     "dev_timing2",
     # Software control transfers

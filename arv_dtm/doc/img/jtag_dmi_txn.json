@@ -2,7 +2,7 @@
   {name: 'tdi_i (host -> DTM)', wave: 'x222xxxxxxxxxx',
    data: ['op=read','data (unused)','address']},
   {name: 'tdo_o (DTM -> host)', wave: 'zzzzzzzzz333zz',
-   data: ['status=ok','read data','0']},
+   data: ['status=ok','read data','address']},
   {},
   {name: 'dm_inflight  (internal)', wave: '00001111000000'},
   {},

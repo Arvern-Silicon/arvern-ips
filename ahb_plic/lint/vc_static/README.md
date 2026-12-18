@@ -1,6 +1,6 @@
 # VC Static Lint — ahb_plic
 
-Signoff-grade structural lint for ahb_plic. Separate from and additional to the
+Signoff-grade structural lint for ahb_plic. It complements the
 Verilator lint in `sim/rtl_sim/run/run_lint`; neither replaces the other.
 
 ## Usage
@@ -28,8 +28,8 @@ The config table is `sim/rtl_sim/bin/rtl_configs.py`, the single source of
 truth shared with the Verilator lint sweep (where one exists); each entry
 names the top module and the parameter overrides to elaborate. The
 translation to Tcl is `sim/rtl_sim/bin/gen_rtl_params.py`, which also emits
-the `RTL_PARAM_*` values that `rules.tcl` and `waivers.tcl` branch on — reset
-style above all, since the two reset rules are mutually exclusive and the
+the `RTL_PARAM_*` values that `rules.tcl` and `waivers.tcl` branch on. Reset style matters most:
+the two reset rules are mutually exclusive, and the
 `sync_rst` configs need the opposite one from the defaults.
 
 Configs (`./run_vclint -list_configs`):
@@ -44,7 +44,8 @@ Configs (`./run_vclint -list_configs`):
 | 6 | `ns63_pb4` | `ahb_plic` | NUM_SOURCES=63 PRIO_BITS=4 SU_MODE_EN=1 |
 | 7 | `ns127_pb7` | `ahb_plic` | NUM_SOURCES=127 PRIO_BITS=7 SU_MODE_EN=1 |
 | 8 | `nh4_su1_ns63_pb4` | `ahb_plic` | NUM_HARTS=4 NUM_SOURCES=63 PRIO_BITS=4 SU_MODE_EN=1 |
-| 9 | `sync_rst` | `ahb_plic` | ASYNC_RST_EN=0 SU_MODE_EN=1 |
+| 9 | `ns40_pb1` | `ahb_plic` | NUM_SOURCES=40 PRIO_BITS=1 SU_MODE_EN=1 |
+| 10 | `sync_rst` | `ahb_plic` | ASYNC_RST_EN=0 SU_MODE_EN=1 |
 
 ## Status
 
@@ -55,13 +56,14 @@ design-specific waivers.
 
 `stale=0` is the signal to protect: it means every waiver in `waivers.tcl`
 matched something. A non-zero count means a waiver has gone stale or is scoped
-to a configuration that is not being linted. It is an invariant of the
-rule-policy, default-stage run of a config at its own top; it does not hold,
-and is not meant to, under `-raw` or under `-top <submodule>`.
+to a configuration that is not being linted. The invariant holds for the
+default run of a config: house rule policy, default stages, the config's own
+top. It is not meant to hold under `-raw` or `-top <submodule>`.
 
 ## Policy files
 
-- `rules.tcl` — per-tag enable/disable. Copied **verbatim** from
-  `arvern/lint/vc_static/rules.tcl` and identical in every IP; it is house
+- `rules.tcl` — per-tag enable/disable, identical in every IP and derived
+  from `arvern/lint/vc_static/rules.tcl` (the core's copy additionally
+  enables `CODING_PARAMETER_NOT_USED` for `-lang` runs); it is house
   policy, not design-specific. Keep the copies in step.
 - `waivers.tcl` — design waivers for this IP, commented in place.

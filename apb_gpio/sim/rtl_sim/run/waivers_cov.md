@@ -72,8 +72,6 @@ also swallows **covered** points, hiding real coverage; narrow it with `sig=`.
 
 ```json
 [
-{"file":"arv_ipdff.v","at":"42","type":"branch","sig":"else","why":"unreachable: every arv_ipdff instance of apb_gpio has en_i tied to 1'b1 (next-state muxes, APB needs no data-phase hold), so the hold branch of the async-reset flop never exists"},
-{"file":"arv_ipdff.v","at":"54","type":"branch","sig":"else","why":"unreachable: every arv_ipdff instance of apb_gpio has en_i tied to 1'b1 (next-state muxes, APB needs no data-phase hold), so the hold branch of the sync-reset flop never exists"}
 ]
 ```
 

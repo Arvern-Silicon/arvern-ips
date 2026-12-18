@@ -9,7 +9,7 @@ the machine timer (MTIME, MTIMECMP), the machine software interrupts (MSWI) and 
 supervisor software interrupts (SSWI).*
 
 The hardware and its programming model are described in
-[doc/ahb_aclint.md](../doc/ahb_aclint.md).
+[doc/ahb_aclint.md](https://arvern-silicon.com/docs/ips/ahb_aclint/).
 
 ---
 
@@ -85,15 +85,16 @@ void wait_a_bit(void)
   (`SU_MODE_EN`), and the MTIME tick rate, which is the `clk_lf_i` frequency of the
   platform. `aclint_init()` writes nothing, so it leaves the deadlines and IPIs of
   other harts alone.
-- **Status codes.** Functions that take a hart index return `aclint_status_t`:
+- **Status codes.** Functions that can fail return `aclint_status_t`:
   `ACLINT_OK`, `ACLINT_ERR_PARAM` for a hart index at or above `num_harts` (or a
   configuration out of range, or a delay with `mtime_hz` 0), `ACLINT_ERR_ABSENT` for
-  `aclint_ssip_set()` without SSWI.
+  `aclint_ssip_set()` without SSWI. The two predicates, `aclint_msip_pending()` and
+  `aclint_timer_expired()`, return `bool` and are `false` for a hart index out of range.
 - **Privilege.** With `PRIV_CHECK_EN=1` the IP answers MSWI and MTIMER accesses from
   M-mode only; anything else gets a bus ERROR (a resumable NMI on aRVern). Every
   function is M-mode only, except `aclint_ssip_set()`, which S-mode may call too.
 - **Ordering-sensitive sequences** are implemented as the IP prescribes:
-  - `aclint_mtime_read()` is the HI / LO / HI retry loop. A `MTIME_LO` read snapshots
+  - `aclint_mtime_read()` is the HI / LO / HI retry loop. An `MTIME_LO` read snapshots
     the upper half for the next `MTIME_HI` read, and that snapshot is shared by every
     reader; the retry makes the read consistent even when an interrupt handler or
     another hart reads MTIME in between.
@@ -105,7 +106,7 @@ void wait_a_bit(void)
     across the two stores, `csrr time` not ordered against it, read back through MMIO)
     are listed in `ahb_aclint.h`.
 - **Waiting.** Delays poll the MTIME low word with a wrap-safe difference, in chunks of
-  up to 2^31 ticks, and wait one tick more than asked since a wait starts anywhere in
+  up to 2^31 − 1 ticks, and wait one tick more than asked since a wait starts anywhere in
   the current tick. They need `clk_lf_i` running: an `MTIME_LO` read stalls the bus
   until the IP's view of MTIME is valid.
 - **Hot paths are not wrapped.** `aclint_mtime_lo()`, `aclint_msip_set()`,
@@ -128,7 +129,7 @@ void wait_a_bit(void)
 | Software interrupts | `aclint_msip_set`, `aclint_msip_clear`, `aclint_msip_pending`, `aclint_ssip_set` |
 
 `ahb_aclint.h` documents each function; the
-[programming model](../doc/ahb_aclint.md#programming-model) explains the registers
+[programming model](https://arvern-silicon.com/docs/ips/ahb_aclint/#programming-model) explains the registers
 behind them.
 
 ---

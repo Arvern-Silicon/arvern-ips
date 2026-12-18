@@ -11,6 +11,7 @@
 ## Contents
 
 - [Overview](#overview)
+  - [How a PLIC works](#how-a-plic-works)
   - [Design parameters](#design-parameters)
   - [Module hierarchy](#module-hierarchy)
 - [Programming model](#programming-model)
@@ -37,7 +38,7 @@
   - [Core-level tests](#core-level-tests)
 - [Synthesis](#synthesis)
 - [Repository layout](#repository-layout)
-- [License](#license)
+- [Licence](#licence)
 
 ---
 
@@ -60,6 +61,25 @@ The IP lives entirely in the `hclk_i` clock domain and contains no
 synchroniser; foreign-clock interrupt sources are synchronised by the
 integrator, on the clock named in
 [Integration requirements](#integration-requirements).
+
+### How a PLIC works
+
+<details>
+<summary>New to interrupt controllers? What the PLIC decides</summary>
+
+Many devices share one interrupt input of the core. The PLIC sits between them and the
+core: it remembers which devices asked (*pending*), lets firmware rank them
+(*priority*), choose which ones a hart listens to (*enable*) and ignore the less urgent
+ones for a while (*threshold*). When the hart takes the interrupt, its handler *claims*
+it: a register read that returns the ID of the most urgent request and marks it in
+service. When the device is served, the handler writes the ID back to *complete* it.
+
+</details>
+
+![Animation of the PLIC: device lines set pending bits through the gateway, the claim returns the highest-priority enabled source and marks it in service, the threshold masks the interrupt output but not the claim, and a completion clears the in-service bit](anim/plic_flow.gif "interactive:plic-flow")
+
+*On the [documentation website](https://arvern-silicon.com/docs/ips/ahb_plic/) this figure is interactive: step through four scenarios, or
+drive the lines, priorities, enables and threshold yourself.*
 
 ### Design parameters
 
@@ -110,7 +130,7 @@ one: `plic_target` registers the claim winner before it reaches
 The subordinate occupies a **4 MB window** (22-bit byte address): a slice
 of the specification's memory map large enough for the 32 contexts the IP
 can implement. The implemented register footprint is much smaller;
-everything else in the window is RAZ/WI for M- and S-mode masters
+everything else in the window is RAZ/WI for M- and S-mode managers
 (U-mode is denied everywhere in the window, see
 [Access control](#access-control)).
 
@@ -185,9 +205,8 @@ as do all bits above `NUM_SOURCES`.
 | `0x1000 + 4*w`                          | pending word `w`  | (same packing) |
 | `0x1000 + 4*ceil((NUM_SOURCES+1)/32)` and above | reserved  | RAZ/WI |
 
-A pending bit is set by the gateway and cleared only by a claim: the
-only way to clear `pending[s]` is a claim by a context that has the
-source enabled (Chapter 5: "A pending bit in the PLIC core can be
+A pending bit is set by the gateway and cleared only by a claim from a
+context that has the source enabled (Chapter 5: "A pending bit in the PLIC core can be
 cleared by setting the associated enable bit then performing a claim").
 A claim returns only a source of non-zero priority, so the pending bit of
 a source at priority 0 stays set until its priority is raised and it is
@@ -230,7 +249,7 @@ the stride is RAZ/WI.
 
 ### Access control
 
-Two orthogonal checks are applied to every transfer; either failing
+Every transfer goes through two independent checks; failing either one
 denies the access with a two-cycle AHB ERROR response.
 
 **Access size (always enforced).** PLIC 1.0.0 Chapter 3: *"The
@@ -244,9 +263,9 @@ accepted beat by beat, each beat landing exactly as a single transfer
 would; a beat is denied only when it is not word-sized or fails the
 privilege filter.
 
-**Privilege filter (`PRIV_CHECK_EN=1`).** The PLIC's own protection:
+**Privilege filter (`PRIV_CHECK_EN=1`).** This is the PLIC's own protection:
 `ahb_interconnect` forwards the privilege sideband but filters nothing, so
-this filter is what keeps a less-privileged master away from PLIC state.
+this filter is what keeps a less-privileged manager away from PLIC state.
 The privilege of a transfer is
 decoded from `hprot_i[1]` and `hsmode_i` (the aRVern AHB dialect):
 
@@ -269,12 +288,14 @@ decoded from `hprot_i[1]` and `hsmode_i` (the aRVern AHB dialect):
 ¹ The S-mode deny mask is the whole 128-byte enable block of every
 M-context and the first 8 bytes of every M-context's 4 KB target stride,
 including words that hold no register. Context indices `>= NUM_CONTEXTS`
-are RAZ/WI for M and S alike, so an S-mode master can learn the number
-of contexts by probing, but not the number of sources.
+are RAZ/WI for M and S alike, so an S-mode manager can learn the number
+of contexts by probing. The deny mask does not reveal the number of
+sources, but the priority window does: S-mode may read and write it, and a
+priority write reads back only for sources `1..NUM_SOURCES`.
 
 ² A write to the pending window completes with OKAY and is ignored.
 
-When `SU_MODE_EN=0` every context is an M-context, so an S-mode master
+When `SU_MODE_EN=0` every context is an M-context, so an S-mode manager
 is denied the enable block and target of every implemented context (it
 can still read priority and pending). U-mode is denied everywhere in the 4 MB window,
 reserved offsets included. When `hsmode_i` is tied `0` (a fabric without
@@ -361,8 +382,8 @@ qualifies).
 
 A source at priority 0 is neither claimable nor notified, at any threshold.
 Source 0 is excluded by construction (priority, pending and enable all
-hard-tied 0). When nothing qualifies the claim arbiter, a claim read
-returns 0.
+hard-tied 0). When no source qualifies for the claim arbiter, a claim
+read returns 0.
 
 Area scales with `NUM_CONTEXTS × NUM_SOURCES`. The claim arbiter is a
 binary tree of priority compares, so its logic depth grows with
@@ -412,9 +433,9 @@ pending-and-enabled source for that context, or 0 if there is none.
 > specification does not check this (Chapter 9) — which clears
 > `in_service[s]` under the claimer's handler and lets the gateway
 > re-pend the source while it is still being serviced. **A handler must
-> complete only the ID its own claim returned.** For M-supervises-S
-> delegation, the simplest arrangement is to enable the source only on
-> the S-context and deliver it through `mideleg.SEI=1`.
+> complete only the ID its own claim returned.** When M-mode
+> delegates a source to S-mode, the simplest arrangement is to enable it
+> only on the S-context and deliver it through `mideleg.SEI=1`.
 
 > **Complete before disabling.** A completion for a source that is not
 > enabled for the completing context is ignored (Chapter 9). If a handler
@@ -474,7 +495,7 @@ It is low in every stable state, including `pending = 1` with the source
 still asserted (the arbiters that drive `irq_*_external_o` are
 combinational from flops and need no clock) and `in_service = 1` waiting
 for the completion write (which raises `hclk_en_o` through the
-address-phase term when the master presents it). A source rising into a
+address-phase term when the manager presents it). A source rising into a
 quiescent PLIC raises `hclk_en_o` combinationally; the next free-running
 edge latches `pending` and `irq_*_external_o` asserts. The core wakes from
 WFI on its own live sampling of that pin; **`hclk_en_o` opens only the
@@ -587,7 +608,7 @@ bench defines and the test list of each simulation config:
 | `ns40_pb1`     | `NUM_SOURCES=40 PRIO_BITS=1`             | `source_walk`, `threshold_extremes`, `addr_walk`, `unmapped_access`, `pending_gateway`, `arbiter_tiebreak`, `m_s_routing`, `priority_zero`, `complete_invalid_id`, `random_irq`, `reset_values`, `pair_contests`, `priority_multiword`, `enable_multiword`, `pending_multiword` |
 | `nh4_ns63_pb4` | `NUM_HARTS=4 NUM_SOURCES=63 PRIO_BITS=4` | `context_walk`, `unmapped_access`, `addr_walk`, `priv_contexts` |
 | `priv_off`     | `PRIV_CHECK_EN=0`                        | `priority_rdwr`, `enable_rdwr`, `unmapped_access`, `priv_check_off`, `size_check`, `addr_walk` |
-| `sync_rst`     | `ASYNC_RST_EN=0`                         | the default tests except `source_walk`, `threshold_extremes`, `enable_priority_dynamics`, `pair_contests` (23) |
+| `sync_rst`     | `ASYNC_RST_EN=0`                         | the default tests except `source_walk`, `threshold_extremes`, `enable_priority_dynamics`, `pair_contests` (24) |
 
 `sim/rtl_sim/bin/rtl_configs.py` is the RTL parameter set shared by
 `./run_lint -sweep`, `run_vclint -rtl_sweep` and `run_syn -rtl_sweep`
@@ -610,9 +631,11 @@ Its `default` is the RTL default (`SU_MODE_EN=0`), unlike the bench's:
 
 ### Tests
 
-One file per test in `sim/rtl_sim/src/`; tests that do not apply to a
-build report **SKIP**, a test with no verdict reports **INCONCLUSIVE**
-and fails the sweep.
+One file per test in `sim/rtl_sim/src/`. A test that does not apply to a
+build ends with `SIMULATION SKIPPED`; the sweep lists each test only under
+the configs it applies to, and a run that ends without `SIMULATION PASSED`
+or `SIMULATION FAILED` (a skipped one included) is **INCONCLUSIVE** and
+fails the sweep.
 
 | Test | Pins | Sim configs |
 |---|---|---|
@@ -678,8 +701,8 @@ Compiler reject it.
 ### Core-level tests
 
 The aRVern core testbench
-([`tb_arvern.v`](https://github.com/Arvern-Silicon/arvern/blob/main/bench/verilog/tb_arvern.v))
-instantiates the PLIC as a 4 MB subordinate at `0x0C00_0000` and runs
+([`tb_arvern.v`](https://github.com/Arvern-Silicon/arvern/blob/main/bench/verilog/tb_arvern.v),
+through its bus model `ahb_bus_system.v`) instantiates the PLIC as a 4 MB subordinate at `0x0C00_0000` and runs
 end-to-end firmware tests against the core ↔ PLIC interface
 ([`sim/rtl_sim/src/trap_irq_plic_*`](https://github.com/Arvern-Silicon/arvern/tree/main/sim/rtl_sim/src)):
 `basic` (configure, claim, complete, higher priority first), `drain`
@@ -722,8 +745,8 @@ AHB outputs, 75 % on the per-hart interrupt outputs and `hclk_en_o`
 `hsel_i` / `hready_i` / `htrans_i` / `irq_src_i` → `hclk_en_o`
 feed-throughs form their own path group.
 
-Outputs land in `results/`; a `-rtl_config` build also snapshots its
-reports to `results_sweep/<label>/`, and `-rtl_sweep` writes
+Outputs land in `results/`; `-rtl_sweep` also snapshots each config's
+reports to `results_sweep/<label>/` and writes
 `results_sweep/sweep_summary.log` (timing violations, unconstrained
 endpoints and DFT violations per config):
 
@@ -775,6 +798,6 @@ ahb_plic/
 
 ---
 
-## License
+## Licence
 
 BSD 3-Clause — see [`LICENSE`](../../LICENSE) at the repo root.

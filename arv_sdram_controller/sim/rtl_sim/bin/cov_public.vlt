@@ -1,0 +1,8 @@
+`verilator_config
+// Internal DUT nets the bench's monitors read by hierarchical reference, kept
+// public (read-only: the bench never writes them).
+public_flat_rd -module "arv_sdram_engine" -var "*"
+public_flat_rd -module "arv_sdram_ahb_port" -var "*"
+// Bench/test variables shared between processes.
+public_flat_rw -module "tb_arv_sdram_controller" -var "*"
+public_flat_rw -module "sdram_model" -var "*"

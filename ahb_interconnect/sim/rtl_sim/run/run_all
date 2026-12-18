@@ -91,6 +91,13 @@ for (( ii=0; ii<=$LAST_REGRESSION; ii++ ))
     ../bin/runsim default_subordinate_stress -fused                              | tee $LOG_DIR/default_subordinate_stress-fused.log
     ../bin/runsim fused_write_commit     -fused                                  | tee $LOG_DIR/fused_write_commit-fused.log
     ../bin/runsim fused_x_write          -fused                                  | tee $LOG_DIR/fused_x_write-fused.log
+    # one non-executable manager (an integration with a single data manager: grant = request)
+    ../bin/runsim fused_write_commit     -fused -one_nx                          | tee $LOG_DIR/fused_write_commit-fused-onenx.log
+    ../bin/runsim fused_x_write          -fused -one_nx                          | tee $LOG_DIR/fused_x_write-fused-onenx.log
+    ../bin/runsim default_subordinate_stress -fused -one_nx                      | tee $LOG_DIR/default_subordinate_stress-fused-onenx.log
+    ../bin/runsim fused_write_commit     -fused -one_nx          -random_ws      | tee $LOG_DIR/fused_write_commit-fused-onenx-ws.log
+    ../bin/runsim fused_x_write          -fused -one_nx          -random_ws      | tee $LOG_DIR/fused_x_write-fused-onenx-ws.log
+    ../bin/runsim default_subordinate_stress -fused -one_nx      -random_ws      | tee $LOG_DIR/default_subordinate_stress-fused-onenx-ws.log
 
     ../bin/runsim simple_rdwr            -fused                  -random_ws      | tee $LOG_DIR/simple_rdwr-fused-ws.log
     ../bin/runsim pipelined_rdwr         -fused                  -random_ws      | tee $LOG_DIR/pipelined_rdwr-fused-ws.log
@@ -228,6 +235,8 @@ for (( ii=0; ii<=$LAST_REGRESSION; ii++ ))
     ./run_fused_rom  fixb                               | tee $LOG_DIR/unit_fused_rom_fixb.log
     ./run_fused_sram rr                                 | tee $LOG_DIR/unit_fused_sram_rr.log
     ./run_fused_sram fixb                               | tee $LOG_DIR/unit_fused_sram_fixb.log
+    ./run_x_split    async                              | tee $LOG_DIR/unit_x_split_async.log
+    ./run_x_split    sync                               | tee $LOG_DIR/unit_x_split_sync.log
 
     # Report regression results
     ../bin/parse_results $LOG_DIR                       | tee $LOG_DIR/../summary.$ii.log

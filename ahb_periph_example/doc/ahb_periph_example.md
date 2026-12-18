@@ -4,7 +4,7 @@
 
 # AHB Peripheral Example
 
-*Reference AHB-Lite subordinate wiring 8 read-write + 8 read-only 32-bit
+*Reference AHB-Lite subordinate with 8 read-write and 8 read-only 32-bit
 registers, with an `MDELEG` privilege-delegation register that gates
 access by the manager's privilege level (User / Supervisor / Machine).
 Intended as a starting template for new peripherals.*
@@ -34,7 +34,7 @@ Intended as a starting template for new peripherals.*
 - [Repository layout](#repository-layout)
 - [Verification](#verification)
 - [Synthesis](#synthesis)
-- [License](#license)
+- [Licence](#licence)
 
 ---
 
@@ -54,15 +54,15 @@ reference / template for new aRVern peripherals. It exposes:
   status / event flags driven by peripheral hardware).
 - **1 privilege-delegation register** (`MDELEG`) that gates RW/RO access
   by the manager's current privilege level and optionally generates an
-  AHB ERROR response on unauthorized accesses.
+  AHB ERROR response on unauthorised accesses.
 
 All transfers use the AHB two-phase pipeline: address phase (APH) on
 cycle N, data phase (DPH) on cycle N+1. Reads complete in one cycle:
-`hrdata_o` is driven combinationally in the data phase from `regout_XX`
+`hrdata_o` is driven combinationally in the data phase from `regout[n]`
 or `register_XX_i`. Writes commit at the end of the same data-phase cycle
 with byte enables derived from `hsize_i` and `haddr_i[1:0]`. The IP never
 inserts wait states except for the **2-cycle ERROR response** required by
-AHB-Lite when an unauthorized access is detected.
+AHB-Lite when an unauthorised access is detected.
 
 ### Design parameters
 
@@ -125,7 +125,7 @@ subordinate).
 - `WR_PRIV = 0b11` — only **Machine mode** can write to `REGOUT_*`.
 - `RD_PRIV = 0b11` — only **Machine mode** can read from `REGOUT_*` /
   `REGIN_*`.
-- `RESP = 1` — generate ERROR on unauthorized accesses.
+- `RESP = 1` — generate ERROR on unauthorised accesses.
 
 With these defaults the peripheral is **fully Machine-mode locked** after
 reset. M-mode firmware can relax this by writing a smaller `RD_PRIV` /
@@ -138,9 +138,9 @@ qualified: a byte write to offset `0x40` updates `WR_PRIV` and `RD_PRIV`
 together, a byte write to `0x41` updates only `RESP`. A write is in force
 for the very next transfer.
 
-**`MDELEG` itself** is always RW-only-in-Machine-mode regardless of its
+**`MDELEG` itself** is always read-write in Machine mode only, whatever its
 `WR_PRIV` / `RD_PRIV` content — there is no way for a less-privileged
-manager to lock M-mode out. Unauthorized accesses to `MDELEG` obey the
+manager to lock M-mode out. Unauthorised accesses to `MDELEG` obey the
 same `RESP` bit as other registers (ERROR when `RESP = 1`, silent drop
 when `RESP = 0`).
 
@@ -148,7 +148,7 @@ when `RESP = 0`).
 ERROR is delivered as a resumable NMI (`mncause = 0x80000003`, faulting
 address in `marv_eaddr`), never as a load/store access fault (`mcause`
 5/7) — those come from the core's PMP only (core
-[`memory_and_ahb.md`](https://github.com/Arvern-Silicon/arvern/blob/main/doc/memory_and_ahb.md),
+[`memory_and_ahb.md`](https://arvern-silicon.com/docs/core/memory_and_ahb/),
 section 7).
 
 ### Privilege model
@@ -156,7 +156,7 @@ section 7).
 The manager's privilege level for any one transfer is decoded from two
 AHB control signals:
 
-| `hprot_i[1]` (priv) | `hsmode_i` (smode) | Decoded privilege   | Internal Encoding |
+| `hprot_i[1]` (priv) | `hsmode_i` (smode) | Decoded privilege   | Internal encoding |
 |:-------------------:|:------------------:|---------------------|:--------:|
 | `0`                 | `0`                | **User** mode       | `2'b00`  |
 | `0`                 | `1`                | **User** mode (`hsmode_i` is ignored when `hprot_i[1] = 0`) | `2'b00`  |
@@ -211,8 +211,8 @@ flows and waivers assume. The right column is this example's content.
 
 ### Datapath
 
-The IP is purely combinational below a handful of data-phase bookkeeping
-flops plus the register bank itself:
+Apart from the register bank and a handful of data-phase bookkeeping
+flops, the IP is purely combinational:
 
 - **Address-phase detect (combinational)**
   ```
@@ -278,7 +278,7 @@ bound in the `CHECK_ADDRW` guard.
 | in        | `hprot_i`       | 4     | Protection control. Only bit `[1]` (privileged) is consumed. |
 | in        | `hready_i`      | 1     | Bus ready in (from the interconnect) |
 | in        | `hsize_i`       | 3     | Transfer size. Only bits `[1:0]` are consumed (`0` = byte, `1` = half, `2` = word); larger encodings in [Integration requirements](#integration-requirements). |
-| in        | `hsmode_i`      | 1     | Secure / supervisor-mode bit — wire to `HAUSER` of the fabric |
+| in        | `hsmode_i`      | 1     | Supervisor-mode bit (the core's `HSMODE`) — wire to `HAUSER` of the fabric |
 | in        | `htrans_i`      | 2     | Transfer type. Only bit `[1]` is consumed (NONSEQ / SEQ). |
 | in        | `hwdata_i`      | 32    | Write data (data-phase aligned) |
 | in        | `hwrite_i`      | 1     | Write enable |
@@ -300,7 +300,7 @@ tied off internally to `*_unused` sink wires (see
 - **Reset (`hresetn_i`)** — active-low. With `ASYNC_RST_EN = 1`
   (default) assertion takes effect immediately, no clock needed. With
   `ASYNC_RST_EN = 0` it is sampled on a rising `hclk_i` edge, so the
-  minimum assertion is one rising edge with the clock passing (see clock
+  minimum assertion is one rising edge of a running clock (see clock
   gating below). From that point `hreadyout_o` is high and `hresp_o` low,
   whatever transfer the reset interrupted, and every register holds its
   reset value. De-assertion **must be synchronised to `hclk_i`** by the
@@ -330,12 +330,12 @@ tied off internally to `*_unused` sink wires (see
   gated while idle.
 
 - **`hsmode_i` wiring** — connect to one bit of the fabric's `HAUSER`
-  sideband, the bit conventionally carrying the secure / supervisor
-  mode flag (see
+  sideband, the bit that carries the core's supervisor-mode
+  flag (see
   [`ahb_interconnect.md`](../../ahb_interconnect/doc/ahb_interconnect.md#integration-requirements);
   `HAUSER` is `HAUSER_W` bits wide, the peripheral consumes one). Tie to
-  `1'b0` if the fabric has no equivalent sideband — the peripheral will
-  then only see User / Machine modes.
+  `1'b0` if the fabric has no equivalent sideband — the peripheral
+  then sees only User and Machine modes.
 
 - **Address window** — the peripheral assumes the integrator's address
   decoder presents accesses with `haddr_i[ADDRW-1:0]` aligned to the
@@ -364,8 +364,8 @@ tied off internally to `*_unused` sink wires (see
 
 ## Lint waivers
 
-Same `_unused` postfix convention as the rest of the aRVern IP family:
-every deliberately unconsumed signal is sunk into a wire whose name ends
+The IP follows the `_unused` suffix convention of the rest of the aRVern
+IP family: every deliberately unconsumed signal is sunk into a wire whose name ends
 in `_unused`, and the lint flows exempt those by name.
 
 | Sink wire            | What it absorbs and why |
@@ -396,7 +396,7 @@ orange; the ERROR response is read on `hreadyout_o` / `hresp_o`.
 A non-pipelined word write to `REGOUT_00` (offset `0x00`) from a
 Machine-mode manager. The address phase in cycle 2 latches the address
 and byte-enables into `dph_*`; on cycle 3 the byte mask is all-ones (word
-write) and `regout_00_nxt` is driven from `hwdata_i = 0xDEADBEEF`. The
+write) and `regout_nxt[0]` is driven from `hwdata_i = 0xDEADBEEF`. The
 new value reaches `register_00_o` on the cycle 3 → 4 edge.
 
 ![Simple write to REGOUT_00](img/simple_write.svg)
@@ -430,14 +430,14 @@ The data-phase cycle detects `~reg_wr_allowed`; the IP drops
 `hreadyout_o` with `hresp_o` still high on the next cycle. The manager
 sees `hresp_o` high with `hreadyout_o` low in the first cycle and high in
 the second; it may cancel or continue its transfers — an address phase
-held through the response is taken in the second cycle. `regout_00` is
+held through the response is taken in the second cycle. `regout[0]` (`register_00_o`) is
 **not** updated.
 
 ![Privilege-violation ERROR response](img/error_response.svg)
 
-When `MDELEG.RESP = 0`, the same unauthorized access is **silently
+When `MDELEG.RESP = 0`, the same unauthorised access is **silently
 dropped** instead: `hreadyout_o` stays high, `hresp_o` stays low, the
-write is masked off (`regout_XX_wr` is gated by `reg_wr_allowed`), and
+write is masked off (`regout_wr[n]` is gated by `reg_wr_allowed`), and
 reads return `0` (the read mux's per-register AND with
 `reg_rd_allowed` zeroes the contribution before the OR).
 
@@ -467,6 +467,8 @@ ahb_periph_example/
 │   ├── read.tcl
 │   ├── constraints.tcl
 │   ├── run_syn               Synthesis launcher
+│   ├── run_check_reset_style Gate-level reset-style check (PrimeTime, check_reset_style_pt.tcl)
+│   ├── extract_worst_path.py Worst-path summary printed after a run
 │   └── libraries/            setup_<flavor>.tcl library setups (setup_lib_example.tcl shipped as the template)
 └── doc/
     ├── ahb_periph_example.md This document
@@ -541,8 +543,8 @@ lint and the synthesis sweeps iterate — a new build goes in both.
 |--------------------|----------|
 | `simple_rdwr`      | Non-pipelined word / half-word / byte reads and writes to `REGOUT_*` and `REGIN_*`. Verifies basic 1-cycle latency, byte-enable generation from `hsize_i` + `haddr_i[1:0]`, and that read-back of just-written `REGOUT` values matches. Runs in Machine mode (no privilege gating). |
 | `pipelined_rdwr`   | Back-to-back NONSEQ reads (peak throughput) and back-to-back writes. Verifies that the AHB pipeline correctly hands data one cycle after each address phase and that `hreadyout_o` stays high across pipelined transfers. |
-| `mdeleg_w_error`   | Privilege-delegation under `MDELEG.RESP = 1`. Drives accesses from User, Supervisor and Machine modes at each setting of `WR_PRIV` / `RD_PRIV`; checks that unauthorized accesses produce the 2-cycle ERROR sequence and that authorized accesses succeed. Also covers attempts to read or write `MDELEG` itself from non-Machine modes, the reserved-code coercion and the reserved bits. |
-| `mdeleg_wo_error`  | Same privilege matrix as `mdeleg_w_error` but with `MDELEG.RESP = 0`. Checks that unauthorized writes are silently dropped (RW registers unchanged) and unauthorized reads return `0x0000_0000`, with `hreadyout_o = 1` and `hresp_o = 0` throughout. |
+| `mdeleg_w_error`   | Privilege-delegation under `MDELEG.RESP = 1`. Drives accesses from User, Supervisor and Machine modes at each setting of `WR_PRIV` / `RD_PRIV`; checks that unauthorised accesses produce the 2-cycle ERROR sequence and that authorised accesses succeed. Also covers attempts to read or write `MDELEG` itself from non-Machine modes, the reserved-code coercion and the reserved bits. |
+| `mdeleg_wo_error`  | Same privilege matrix as `mdeleg_w_error` but with `MDELEG.RESP = 0`. Checks that unauthorised writes are silently dropped (RW registers unchanged) and unauthorised reads return `0x0000_0000`, with `hreadyout_o = 1` and `hresp_o = 0` throughout. |
 | `mdeleg_no_alias`  | An M-mode write of zero to `REGOUT_00` leaves `MDELEG` untouched and User access still refused: no data register shares the `MDELEG` decode. |
 | `denied_unmapped_ro` | Unmapped offsets and the `REGIN_*` bank from both sides of the gates: denied accesses are refused at every offset, admitted ones are OKAY no-ops, and `RESP = 0` drops denied ones silently. |
 | `denied_narrow`    | Denied byte and half-word accesses behave like word ones; sub-word `MDELEG` writes from below Machine mode change nothing, with `RESP = 1` and `0`. |
@@ -584,11 +586,19 @@ cp libraries/setup_lib_example.tcl libraries/setup_lib_default.tcl   # once, the
 ./run_syn -rtl_config <N|name>     # one entry of sim/rtl_sim/bin/rtl_configs.py
 ./run_syn -rtl_sweep               # every entry: results_sweep/<label>/ + results_sweep/sweep_summary.log
 ./run_syn -list_configs            # print the configuration table
+./run_check_reset_style            # PrimeTime reset-style check of results/<top>.gate.v
 ```
 
 Any `setup_<flavor>.tcl` under `synthesis/synopsys/libraries/` is a
 flavor; with an unknown one `./run_syn` stops and prints the list it
 found.
+
+`run_check_reset_style` runs PrimeTime (`check_reset_style_pt.tcl`) on
+`results/ahb_periph_example.gate.v` and confirms every flop carries the
+expected reset style. The expected style is detected from the
+configuration the netlist was built with (`rtl_params.tcl` after a
+`-rtl_config` run, otherwise the RTL default of `ASYNC_RST_EN`);
+`EXPECT=async|sync` overrides it.
 
 Outputs land in `synthesis/synopsys/results/`:
 
@@ -605,6 +615,6 @@ Outputs land in `synthesis/synopsys/results/`:
 
 ---
 
-## License
+## Licence
 
 BSD 3-Clause — see [`LICENSE`](../../LICENSE) at the repo root.

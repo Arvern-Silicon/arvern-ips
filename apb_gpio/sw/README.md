@@ -5,10 +5,11 @@
 # GPIO driver library
 
 *Bare-metal C driver for the aRVern GPIO: the register overlay, input and wake
-enables, pin direction and output, single-store set / clear / toggle, and per-pin edge
-and level interrupt configuration.*
+enables, pin direction and output, single-store set / clear / toggle, per-pin edge
+and level interrupt configuration, and three serial buses driven by software on its
+pins: I2C, SPI and 1-Wire.*
 
-The hardware is described in [doc/apb_gpio.md](../doc/apb_gpio.md).
+The hardware is described in [doc/apb_gpio.md](https://arvern-silicon.com/docs/ips/apb_gpio/).
 
 ---
 
@@ -19,14 +20,26 @@ sw/
 ├── include/
 │   ├── apb_gpio_regs.h   register map: APB_GPIO_TypeDef overlay, APB_GPIO_<REG>_<FIELD>_Pos/_Msk
 │   └── apb_gpio.h        the API; pin values and pending bits are inline
-└── src/
-    └── apb_gpio.c        init, input / wake enables, direction, interrupt mode and enable
+├── src/
+│   └── apb_gpio.c        init, input / wake enables, direction, interrupt mode and enable
+├── i2c/
+│   ├── apb_gpio_i2c.h    I2C controller on two pins (open drain)
+│   └── apb_gpio_i2c.c
+├── spi/
+│   ├── apb_gpio_spi.h    SPI controller on four pins (mode 0)
+│   └── apb_gpio_spi.c
+└── onewire/
+    ├── apb_gpio_ow.h     1-Wire controller on one pin (open drain)
+    └── apb_gpio_ow.c
 ```
 
 | Layer | Files | Use it for |
 |---|---|---|
 | Registers | `apb_gpio_regs.h` | direct register access; the API is built on it |
 | Driver | `apb_gpio.h`, `src/apb_gpio.c` | binding an instance, pins, interrupts |
+| I2C | `i2c/apb_gpio_i2c.*` | sensors, clocks and memories on an I2C bus, 7-bit addresses, clock stretching |
+| SPI | `spi/apb_gpio_spi.*` | an SPI device in mode 0 where no `apb_spi` is free |
+| 1-Wire | `onewire/apb_gpio_ow.*` | 1-Wire devices at standard speed (DS18B20 and the like) |
 
 ---
 
@@ -95,12 +108,13 @@ void apb_gpio_isr(void)
   once. `apb_gpio_wake_enable()` lets a change on an enabled pin raise `gpio_wake_o`, in
   the direction the pin's detection mode reports (any change with `APB_GPIO_IRQ_NONE`);
   set the mode first. A change that persists is reported in `IRQ_PEND`; a short event
-  is reported only by a wake hold in the SoC, where it has one (IP document, *Wake*).
+  is reported only by a wake hold in the SoC, if the SoC has one (IP document, *Wake*).
 - **Status codes.** `apb_gpio_init()`, `apb_gpio_input_enable()`, `apb_gpio_input_disable()`,
   `apb_gpio_wake_enable()`, `apb_gpio_wake_disable()`, `apb_gpio_set_dir()`, `apb_gpio_irq_config()`,
   `apb_gpio_irq_enable()`, `apb_gpio_irq_disable()`, `apb_gpio_alt_select()`, `apb_gpio_alt_release()`
   and `apb_gpio_set_access()` return `apb_gpio_status_t`: `APB_GPIO_OK`, `APB_GPIO_ERR_PARAM`
-  for a null pointer, a misaligned base, a pin at or above the pin count, an unknown
+  for a null pointer (`apb_gpio_init()` and `apb_gpio_set_access()` only; the other functions
+  do not check the handle), a null or misaligned base, a pin at or above the pin count, an unknown
   mode or privilege code, a function at or above `alt_nr`, or a pin or function count
   different from the expected one, and `APB_GPIO_ERR_ABSENT` when `INFO` does not hold
   a mask of pins 0 .. n-1 at the base or `CFG` does not hold version 1.
@@ -127,8 +141,8 @@ void apb_gpio_isr(void)
 - **Open drain.** Keep the pin's `OUTPUT` bit at 0 and switch its direction:
   `apb_gpio_set_dir(..., APB_GPIO_DIR_OUT)` pulls the line low,
   `APB_GPIO_DIR_IN` releases it to the external pull-up, and `apb_gpio_read()` returns
-  the line (with the pin's input enabled). Pull-ups, drive strength and slew rate are
-  the SoC's pad controller's, not this library's.
+  the line (with the pin's input enabled). Pull-ups, drive strength and slew rate
+  belong to the SoC's pad controller, not to this library.
 - **Mode changes.** `apb_gpio_irq_config()` clears the pin's old mode bits, then its
   latched edge, then sets the new mode bits: an edge latched under the old mode is
   discarded and no edge of the new mode is lost. It leaves `IRQ_EN` alone; a level
@@ -151,6 +165,14 @@ void apb_gpio_isr(void)
   checked (the hardware ignores bits above its pin count).
 - **No CSR or PLIC code.** Interrupt routing, the PLIC and the core's enables belong to
   their own layers; this library only touches the IP's registers.
+- **Bus layers.** The I2C, SPI and 1-Wire layers take an initialised `apb_gpio_t` and
+  the pin numbers, and own those pins while they run. The open-drain lines (I2C, 1-Wire)
+  keep their `OUTPUT` bit at 0 and switch `OE_SET` / `OE_CLR`; the pull-ups are on the
+  board. Timing comes from a tick counter the caller supplies (`now()` and its rate, e.g.
+  the low word of an ACLINT's `MTIME`): an I2C phase lasts at least half an SCL period
+  and may be stretched by an interrupt; a 1-Wire time slot may not, so each runs
+  between the caller's `irq_save()` / `irq_restore()` hooks (about 70 µs). SPI runs as
+  fast as the stores allow, with no timer.
 
 ---
 
@@ -165,9 +187,12 @@ void apb_gpio_isr(void)
 | Interrupts | `apb_gpio_irq_config`, `apb_gpio_irq_enable`, `apb_gpio_irq_disable`, `apb_gpio_irq_pending`, `apb_gpio_irq_status`, `apb_gpio_irq_clear` |
 | Alternate functions | `apb_gpio_alt_select`, `apb_gpio_alt_release` |
 | Privilege gates | `apb_gpio_set_access`, `apb_gpio_get_access` |
+| I2C | `apb_gpio_i2c_init`, `apb_gpio_i2c_recover`, `apb_gpio_i2c_probe`, `apb_gpio_i2c_write`, `apb_gpio_i2c_read`, `apb_gpio_i2c_write_read` |
+| SPI | `apb_gpio_spi_init`, `apb_gpio_spi_select`, `apb_gpio_spi_deselect`, `apb_gpio_spi_xfer` |
+| 1-Wire | `apb_gpio_ow_init`, `apb_gpio_ow_reset`, `apb_gpio_ow_write`, `apb_gpio_ow_read`, `apb_gpio_ow_write_bit`, `apb_gpio_ow_read_bit`, `apb_gpio_ow_read_rom`, `apb_gpio_ow_select`, `apb_gpio_ow_crc8` |
 
-`apb_gpio.h` documents each function; the
-[IP document](../doc/apb_gpio.md#register-map) has the register map and the
+`apb_gpio.h` and the bus layers' headers document each function; the
+[IP document](https://arvern-silicon.com/docs/ips/apb_gpio/#register-map) has the register map and the
 interrupt semantics.
 
 ---
@@ -176,4 +201,6 @@ interrupt semantics.
 
 The library compiles warning-free (`-Wall -Wextra -Werror`) for `rv32ec_zicsr`/`ilp32e`
 and `rv32imac_zicsr`/`ilp32`. The `_Static_assert`s of `apb_gpio_regs.h` check the
-register offsets at compile time.
+register offsets at compile time. The bus layers are exercised against device models
+(PCF8523, BME688, MB85RS2MTA, DS18B20) by `tst_sensors` on the DE0-Nano-SoC in
+[arvern-soc](https://github.com/Arvern-Silicon/arvern-soc).

@@ -17,7 +17,8 @@ which the IP ships as a helper (*Software*).
 Robustness is the main design goal. Every state of the port has a bounded duration or
 waits for a named event, a fault in any transaction leads to a bounded retry, a failed
 enumeration to a bus reset and a new attempt, and a device that keeps failing ends in a
-reported failure state that a detach, a software restart or a disable leaves. The IP
+reported failure state, which the port leaves on a detach, a software restart or a
+disable. The IP
 comes out of reset with the bus lines released, so a device still configured by a
 previous run of the system is reset and enumerated again like a new one.
 
@@ -33,7 +34,7 @@ full speed changes.
 
 Access is gated by privilege level with an `MDELEG` register, as in
 [`apb_periph_example`](../../apb_periph_example/doc/apb_periph_example.md). The bus port is
-APB4, for a place behind [`ahb_apb_bridge`](../../ahb_apb_bridge/doc/ahb_apb_bridge.md).
+APB4: the block sits behind [`ahb_apb_bridge`](../../ahb_apb_bridge/doc/ahb_apb_bridge.md).
 
 Out of scope: hubs, more than one device per port, full-speed devices with `FS_EN = 0`,
 high speed (480 Mb/s needs a ULPI/UTMI PHY), isochronous and bulk endpoints, interrupt
@@ -102,8 +103,8 @@ port): the transition they show after reset lands in `OFF` or `DETACHED`, where 
 | 1 | `DETACHED` | released, watching the lines | `DEBOUNCE` on any J (low- or full-speed polarity) |
 | 2 | `DEBOUNCE` | waiting for the attachment to be stable for 100 ms | `RESET` after 100 ms of uninterrupted low-speed J; `FS_DETECTED` after 100 ms of uninterrupted full-speed J; `DETACHED` when the lines leave the J they started with |
 | 3 | `RESET` | driving the bus reset (SE0) for 60 ms | `RECOVERY` |
-| 4 | `RECOVERY` | released, sending keep-alives for 10 ms | `ENUM`; `DETACHED` on a disconnect |
-| 5 | `ENUM` | running the enumeration sequence | `RUN`; `BACKOFF` or `FAILED` on a failure; `UNSUPPORTED` |
+| 4 | `RECOVERY` | released, sending keep-alives for 10 ms | `ENUM`; `BACKOFF` or `FAILED` on a failure (three keep-alives that find the bus busy); `DETACHED` on a disconnect |
+| 5 | `ENUM` | running the enumeration sequence | `RESET` for the second bus reset (step 2); `RUN`; `BACKOFF` or `FAILED` on a failure; `UNSUPPORTED` |
 | 6 | `RUN` | polling the interrupt endpoint | `BACKOFF` or `FAILED` on a failure |
 | 7 | `BACKOFF` | lines released for 100 ms after a failure | `RESET` |
 | 8 | `FAILED` | released, giving up on this device | `DETACHED` on a disconnect |
@@ -112,7 +113,10 @@ port): the transition they show after reset lands in `OFF` or `DETACHED`, where 
 
 ![Port states](img/usb_port_states.drawio.svg)
 
-From every state but `OFF`, `CTRL.EN = 0` leads to `OFF` and a disconnect to `DETACHED`.
+From every state but `OFF`, `CTRL.EN = 0` leads to `OFF`. A disconnect leads to `DETACHED`
+from `RECOVERY`, `ENUM`, `RUN`, `BACKOFF`, `FAILED`, `UNSUPPORTED` and `FS_DETECTED`;
+`DEBOUNCE` returns to `DETACHED` by its own rule, and in `RESET` the host drives the lines,
+so a detach is seen in `RECOVERY`.
 `CMD.RESTART` in `RECOVERY`, `ENUM`, `RUN`, `BACKOFF`, `FAILED` or `UNSUPPORTED` leads to
 `RESET` with `STATUS.ATTEMPT` cleared; it is ignored in `OFF`, `DETACHED`, `DEBOUNCE`,
 `RESET` and `FS_DETECTED` (a full-speed device is never driven).
@@ -165,8 +169,8 @@ packet's end-of-packet (EOP) to the J-to-K transition that starts the next (USB 
 | Keep-alive | a low-speed EOP at the start of every 1 ms frame, from `RECOVERY` to the end of `RUN` | at least one per frame (§11.8.4.1); a device suspends after 3 ms of idle bus (§7.1.7.6) |
 | Host end of packet | SE0 for 2 bit times, J for 1 bit time, then the drivers released (`usb_oe_o` low) | `TLEOPT` 1.25–1.50 µs (§7.1.13.2) |
 | Response timeout | no start of packet within 24 bit times | the host waits at least 18 bit times (§7.1.19.1) |
-| Host inter-packet delay | 4 bit times before a data or handshake packet | 2 to 7.5 bit times (§7.1.18) |
-| Bus idle before a host packet | 4 consecutive bit samples of undriven J (at least 3 bit times), the line at J when the packet starts | — (*Bus busy*) |
+| Host inter-packet delay | 4.5 to 5 bit times, give or take a system clock period, before a data or handshake packet | 2 to 7.5 bit times (§7.1.18) |
+| Bus idle before a host packet | 4 consecutive bit samples of J, the host's own EOP J included (at least 3 bit times), the line at J when the packet starts | — (*Bus busy*) |
 | Recovery after `SET_ADDRESS` | 10 to 11 ms | at least 2 ms (§9.2.6.3) |
 | Control-request progress timeout | 500 to 501 ms without progress (*Transactions*) | 500 ms per data packet, 50 ms for the status stage (§9.2.6.4) |
 | Failure back-off | 100 to 101 ms, lines released | — |
@@ -183,6 +187,23 @@ so a device bit rate within its ±1.5 % tolerance (§7.1.11) is received at any 
 
 ### Transactions
 
+<details>
+<summary>New to USB signalling? Two wires, J and K, and a clock hidden in the data</summary>
+
+USB sends bits on a pair of wires, D+ and D−, with no clock wire. The receiver recovers the
+timing from the changes of the line, so the data are coded to change often: a 0 is sent
+as a change of state (between the states J and K), a 1 as no change (NRZI), and after six
+1s in a row the sender inserts an extra 0 (bit stuffing). Every packet starts with a sync
+pattern the receiver locks on, then a PID that says what the packet is, and ends with
+both wires low for two bit times (the end of packet). A transaction is a short exchange:
+the host's token, a data packet from whichever side sends data, and a handshake.
+
+</details>
+
+![Animation of low-speed USB packets: an IN token built field by field, its bits LSB-first, bit stuffing, NRZI on D+ and D− and the end of packet; then IN, SETUP and OUT status transactions with the device's answers](anim/usb_packet.gif "interactive:usb-packet")
+
+*On the [documentation website](https://arvern-silicon.com/docs/ips/apb_usb_host/) this figure is interactive: build any packet this host sends (token with its address and endpoint, DATA0/DATA1 with your bytes, ACK, keep-alive) and step through its encoding, or pick a transaction and the device's answer to see the packets on the wire and what the port does next.*
+
 The protocol layer runs the SETUP, IN and OUT transactions of USB 2.0 §8.5 with full
 packet checking. A received packet is accepted only with a valid sync, a PID whose check
 bits match, no bit-stuffing violation, a valid CRC16 and an EOP within the maximum packet
@@ -192,8 +213,8 @@ not come by the end of the maximum length is abandoned, and the receiver waits f
 bus to be idle.
 
 - **Bus busy.** The host starts a packet, a keep-alive included, only after the lines
-  have been at J, undriven by the host, for 4 consecutive bit samples (at least 3 bit
-  times). A keep-alive or a transaction
+  have been at J for 4 consecutive bit samples (at least 3 bit times; the J that ends
+  the host's own previous packet counts). A keep-alive or a transaction
   due while the bus is not idle is not sent and counts as a transaction error. The bus
   reset is the only host signalling driven whatever the line state. A device that
   babbles or holds the bus therefore ends in `BACKOFF`, a bus reset, and `FAILED` if it
@@ -240,7 +261,7 @@ transaction starts only early enough to finish before the next frame's keep-aliv
 
 ### Enumeration
 
-The sequence of fixed requests run by `ENUM`. The device is alone on its port: address 0
+`ENUM` runs a fixed sequence of requests. The device is alone on its port: address 0
 until the status stage of `SET_ADDRESS` completes, address 1 from the first token after
 the recovery.
 
@@ -312,11 +333,10 @@ visible buffer behind the report window, so the window and `REPORT_INFO` always 
 one complete report. A copy can
 still fall between two register reads; software reads `REPORT_INFO`, then the report
 words, then `REPORT_INFO` again, and repeats if `SEQ` changed (the driver does this).
-Reports arrive at most once per millisecond, so a retry is rare.
+Reports arrive at most once per millisecond, so a retry is rare. Reads have no side
+effect, so a debugger may display the registers freely.
 
 ![A report](img/wave_report.svg)
- Reads have no side
-effect, so a debugger may display the registers freely.
 
 ---
 
@@ -359,7 +379,8 @@ flight ends. A disconnect, `CMD.RESTART` or `CTRL.EN = 0` end it at once with `D
 not affect polling. Three transaction errors or the progress timeout end it with `ERROR`
 and are a failure in the sense of *Attempts*. `CMD.XFER_START` outside `RUN` or while a
 transfer runs sets `XFER.RESULT = REFUSED` and `IRQ_PEND.XFER_DONE` at once, and does not
-disturb a running transfer.
+disturb a running transfer; written together with a `CMD.XFER_ABORT` that ends the transfer
+at once, it is refused and `XFER.RESULT` keeps `ABORTED`.
 
 ---
 
@@ -384,7 +405,8 @@ request carries no reset term; the SoC reset generator requests every clock duri
 ## Register map
 
 All registers are 32 bits. Offsets not listed read 0 and ignore writes. A write updates
-the byte lanes `PSTRB` selects (`IRQ_PEND` W1C and `CMD` act on lane 0). Reads return the
+the byte lanes `PSTRB` selects (`IRQ_PEND` W1C, `CMD` and the `DIAG0` clear act on lane 0: a `DIAG0` write without
+`PSTRB[0]` clears nothing). Reads return the
 whole word and have no side effect.
 
 | Offset | Name | Access | Reset | Meaning |
@@ -398,12 +420,12 @@ whole word and have no side effect.
 | `0x18` | `DEV_ID` | RO | `0` | `[15:0]` `idVendor`, `[31:16]` `idProduct` |
 | `0x1C` | `DEV_IF` | RO | `0` | `[7:0]` `bInterfaceNumber`, `[15:8]` `bInterfaceSubClass`, `[23:16]` `bInterfaceProtocol`, `[24]` `BOOT` (boot protocol set) |
 | `0x20` | `DEV_EP` | RO | `0` | `[3:0]` endpoint number, `[10:4]` `wMaxPacketSize`, `[23:16]` `bInterval`, `[30:24]` `bMaxPacketSize0` |
-| `0x24` | `REPORT_INFO` | RO | `0` | `[6:0]` `LEN` (bytes), `[15:8]` `SEQ` (increments per report, wraps) |
-| `0x28` | `XFER` | RW | `0` | `[6:0]` `LEN` (OUT: written by software; IN: set by the port), `[8]` `PKT` (RO), `[11:9]` `RESULT` (RO: 0 OK, 1 STALL, 2 ERROR, 3 ABORTED, 4 DETACHED, 5 REFUSED) |
+| `0x24` | `REPORT_INFO` | RO | `0` | `[6:0]` `LEN` (bytes; with `FS_EN = 0` at most 8 and `[6:4]` read 0), `[15:8]` `SEQ` (increments per report, wraps) |
+| `0x28` | `XFER` | RW | `0` | `[6:0]` `LEN` (OUT: written by software, stored as written, the port sends at most 8 bytes and no more than the data stage has left; IN: set by the port, 0 to 8), `[8]` `PKT` (RO), `[11:9]` `RESULT` (RO: 0 OK, 1 STALL, 2 ERROR, 3 ABORTED, 4 DETACHED, 5 REFUSED) |
 | `0x2C` | `SETUP0` | RW | `0` | Setup bytes 0–3 (`bmRequestType` in `[7:0]`) |
 | `0x30` | `SETUP1` | RW | `0` | Setup bytes 4–7 (`wLength` in `[31:16]`) |
 | `0x34` | `DIAG0` | RO / W | `0` | Saturating 8-bit counts: `[7:0]` response timeouts, `[15:8]` CRC / stuffing / PID-check errors, `[23:16]` other transaction errors (unexpected PID, too long, bus busy), `[31:24]` STALLs. A write clears `DIAG0` and `DIAG1` |
-| `0x38` | `DIAG1` | RO | `0` | `[15:0]` bus resets since the last clear, `[31:16]` IN packets discarded for a wrong toggle |
+| `0x38` | `DIAG1` | RO | `0` | Saturating 16-bit counts: `[15:0]` bus resets since the last clear, `[31:16]` IN packets discarded for a wrong toggle |
 | `0x40`–`0x7C` | `REPORT[16]` | RO | `0` | The report window: byte *n* of the report in byte lane *n* mod 4 of `REPORT[n / 4]`; bytes at and beyond `REPORT_INFO.LEN` are unspecified. With `FS_EN = 0` only `REPORT[0]` and `REPORT[1]` exist; the others read 0 |
 | `0x80`–`0xBC` | `XDATA[16]` | RW | `0` | The data-stage packet window, laid out like `REPORT`; after an IN packet, bytes at and beyond `XFER.LEN` are unspecified. With `FS_EN = 0` only `XDATA[0]` and `XDATA[1]` exist |
 | `0xC0` | `MDELEG` | RW (M-mode only) | `MDELEG_RST` | Access protection (see *Access protection*) |
@@ -434,7 +456,7 @@ takes effect at the next poll (`POLL_MS`) or the next enumeration (`BOOT`, `IDLE
 
 ## Access protection
 
-`MDELEG` at `0xC0`, with the layout, encoding and behaviour of
+`MDELEG` sits at `0xC0`, with the layout, encoding and behaviour of
 [`apb_periph_example`](../../apb_periph_example/doc/apb_periph_example.md#mdeleg-register-layout):
 `WR_PRIV[1:0]`, `RD_PRIV[3:2]`, `RESP[8]`; a refused access changes nothing (a refused
 `CMD` write starts nothing), reads 0 and gets `PSLVERR` with `RESP = 1`.
@@ -511,8 +533,8 @@ document and USB 2.0, not from the RTL:
   from the end of the reset, the toggle sequence, the address of every token, no driving
   while detached, `pclk_en_o` against its formula.
 
-The model is first validated against an independent low-speed host before it is used
-on this one. Tests cover every state transition, every failure cause at every
+The model is first validated against an independent low-speed host
+(`bench/model_check/run_model_check.sh`) before it is used on this one. Tests cover every state transition, every failure cause at every
 enumeration step, every control-transfer path and abort point, the interrupts, the
 report buffer under concurrent reads, and the recovery cases: a system reset during the
 bus reset, `CTRL.EN` cleared in every state, a device left configured by a previous run,
@@ -522,7 +544,16 @@ failures far apart that must not reach `FAILED`. Configurations sweep `CLK_HZ` (
 200 MHz, multiples of 1.5 MHz and not), `CTRL_EN`, `DIAG_EN`, `ADDRW`,
 `MDELEG_RST` and the reset style.
 
+```bash
+cd sim/rtl_sim/run
+./run <test> [-config <label>]   # one test
+./run_all                        # the regression configurations
+./run_all -sweep                 # every test on every configuration (bin/sim_configs.py)
+./run_all -cov                   # Verilator line / branch / toggle coverage
+./run_lint -sweep                # Verilator lint on every parameter set (bin/rtl_configs.py)
+```
+
 ## Synthesis
 
-The Design Compiler flow lives under `synthesis/synopsys/`, with the family's
-`LIB_FLAVOR` mechanism.
+The Design Compiler flow lives under `synthesis/synopsys/` (`./run_syn`, `-rtl_config`,
+`-rtl_sweep`, `./run_check_reset_style`), with the family's `LIB_FLAVOR` mechanism.

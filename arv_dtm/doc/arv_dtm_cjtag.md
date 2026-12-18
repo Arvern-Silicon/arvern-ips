@@ -14,7 +14,7 @@ mode (see [Bring-up with a J-Link](#bring-up-with-a-j-link)). (For classic 4-wir
 [I2C](arv_dtm_i2c.md).)
 
 > This page documents the **cJTAG-specific** link layer. The parts shared by every
-> transport — the `arv_dtm_dmi_master` APB4 master, the TCK/clk ⇄ hclk CDC, the DMI
+> transport — the `arv_dtm_dmi_master` APB4 manager, the TCK/clk ⇄ hclk CDC, the DMI
 > wire format, the always-on-clock integration rule, the reset contract and the DFT
 > rule — live in the hub doc **[`arv_dtm.md`](arv_dtm.md)**. Read that first. The
 > register model (IDCODE, `dtmcs`, `dmi`) and the busy/sticky semantics are the JTAG
@@ -49,13 +49,13 @@ mode (see [Bring-up with a J-Link](#bring-up-with-a-j-link)). (For classic 4-wir
 - [DFT / scan](#dft--scan)
 - [Verification](#verification)
 - [Appendix — conformance provenance](#appendix--conformance-provenance)
-- [License](#license)
+- [Licence](#licence)
 
 ## Parameters
 
 | Parameter | Default | Description |
 |-----------|---------|-------------|
-| `IDCODE_BASE` | `28'h000_01F7` | IDCODE`[27:0]`; the version `[31:28]` is the `idcode_version_i` port. Bit 0 **must** be 1. Override at integration — the manufacturer field defaults to Arvern's JEDEC identity; see the [JTAG page](arv_dtm_jtag.md#the-default-idcode-and-how-to-compute-your-own) and the hub's [Part-number catalog](arv_dtm.md#part-number-catalog). |
+| `IDCODE_BASE` | `28'h000_01F7` | IDCODE`[27:0]`; the version `[31:28]` is the `idcode_version_i` port. Bit 0 **must** be 1. Override at integration — the manufacturer field defaults to Arvern's JEDEC identity; see the [JTAG page](arv_dtm_jtag.md#the-default-idcode-and-how-to-compute-your-own) and the hub's [Part-number catalogue](arv_dtm.md#part-number-catalogue). |
 | `IDLE_HINT` | `3'd3` | `dtmcs.idle` — Run-Test/Idle cycles the debugger is hinted to insert between DMI accesses. A throughput knob, not a correctness one; see [Choosing `IDLE_HINT`](#choosing-idle_hint). |
 | `ARST_EN` | `1` | Reset style for the `clk_i` domain — `1` = async active-low, `0` = synchronous. The TCKC domain is **always** async regardless (the probe clock may not be running). |
 
@@ -74,7 +74,7 @@ idcode_version_i   in   [3:0] IDCODE[31:28], strapped (see arv_dtm.md, step 2)
 dbg_wakeup_o       out  cold-attach wake: toggles on every TCKC rising edge, works with clk_i stopped
 scan_mode_i        in   1 = test mode (shift and capture): hold internally generated resets inactive, release TMSC
 
-// + the aRVern DMI bus (APB4 master) - see arv_dtm.md
+// + the aRVern DMI bus (APB4 manager) - see arv_dtm.md
 ```
 
 `tmsc_o`/`tmsc_oe_o` drive a **bidirectional** pad. TMSC additionally needs a **bus
@@ -105,6 +105,26 @@ its scan packets — the bound is stated once in the hub's
 The wire protocol in the order a probe uses it: the escape that opens a session, the
 activation frame that brings the link online, the Check Packet that ends it, then the
 3-phase scan packet that carries every TAP clock afterwards.
+
+<details>
+<summary>New to cJTAG? Four JTAG signals on two wires</summary>
+
+4-wire JTAG uses a clock (TCK) and three signals: TMS, TDI and TDO. Compact JTAG
+(IEEE 1149.7) keeps the clock, renamed TCKC, and folds the other three onto one
+bidirectional wire, TMSC. In the OScan1 format used here every TAP clock becomes a
+packet of three TCKC cycles: the probe sends TDI (inverted) and TMS, then the target
+answers with TDO on the same wire. Before the first packet the link has to be switched
+on. The probe signals an *escape*, TMSC toggling while TCKC is held high, which no
+ordinary bit ever does, and then sends a short activation frame. Behind the link sits
+the same TAP, with the same registers, as on the JTAG transport.
+
+</details>
+
+![Animation of the cJTAG link: escapes classified by their number of TMSC changes, the activation frame (OAC, EC, Global Register Load, Check Packet) and a three-phase OScan1 scan packet](anim/cjtag_link.gif "interactive:cjtag-link")
+
+*On the [documentation website](https://arvern-silicon.com/docs/ips/arv_dtm_cjtag/) this figure is interactive: count the changes of an
+escape, step through the short or standard connect sequence, or set TDI, TMS and TDO
+in a scan packet.*
 
 ### Escapes
 
@@ -269,7 +289,7 @@ where `tck_i` is a real pin.
 
 ## Probe interoperability (J-Link)
 
-[SEGGER's J-Link cJTAG KB][segger] states the following answers.
+SEGGER's knowledge-base article *J-Link cJTAG specifics* answers these questions as follows.
 
 | Question | Answer |
 |---|---|
@@ -284,15 +304,13 @@ sequence; `SetcJTAGInitMode = 1` selects the short form and also works. The fact
 J-Link wants OScan1 exclusively also means the T4 requirement for MScan/OScan0 is
 irrelevant to interop here — it matters only for a conformance claim.
 
-[segger]: https://kb.segger.com/J-Link_cJTAG_specifics
-
 ### Bring-up with a J-Link
 
 - **Host software.** A J-Link in its cJTAG mode, under SEGGER Ozone (select cJTAG as the
   target interface when connecting) or the J-Link GDB Server. The link is validated on
   hardware with a J-Link under Ozone. OpenOCD over cJTAG is not validated, and
-  [`arvern-tools`](https://github.com/Arvern-Silicon/arvern-tools) cJTAG support is
-  planned (it drives the JTAG, UART and I2C transports).
+  [`arvern-tools`](https://github.com/Arvern-Silicon/arvern-tools) drives the JTAG,
+  UART and I2C transports, not cJTAG.
 - **Wiring.** The J-Link's standard 20-pin connector: VTref (pin 1) to the target's I/O
   supply, TMSC to the TMS pin (7), TCKC to the TCK pin (9), and GND. See SEGGER's J-Link
   cJTAG documentation for the probe side. TMSC needs the bus keeper described under
@@ -329,7 +347,7 @@ exactly as IEEE 1149.1 accepts it for `TRST*`.
 TAP FSM resynchronises via 5×TMS=1 → TLR, and its reset releases when `online` rises,
 i.e. after activation, when TCKC is provably running. It keeps its synchroniser.
 
-`tap_rst_n = dbgresetn_i & online` gates an async reset with an internally-generated
+`tap_rst_n = dbgresetn_i & online` gates an async reset with an internally generated
 signal, which is normally a smell. It is deliberate: `online` is what defines when TAP
 state becomes meaningful, and holding the TAP in reset until then keeps a partially
 decoded activation sequence from leaving it in a stale state. `online` is a scanned
@@ -413,7 +431,7 @@ applies with `f_TCK` replaced by `f_TCKC / 3`:
 idle  ≥  2 + ceil( (5 + W) × f_TCKC / (3 × f_hclk) )
 ```
 
-W is the DMI slave's wait-state count — 1 for `arv_debug_dm`, more behind a bridge. With
+W is the DMI completer's wait-state count — 1 for `arv_debug_dm`, more behind a bridge. With
 `f_hclk ≥ 8 × f_TCKC` the second term is 1 unless the DM sits behind more than 19 wait
 states, so the default of 3 suffices here; as on JTAG the field is 3 bits, so 7 is the
 ceiling.
@@ -438,7 +456,7 @@ Drive** — Cl. 13.2.1.3: logic 0 driven low, logic 1 driven **high-impedance**.
 design drives both levels actively, so it cannot legally share a bus regardless of the
 selection logic.
 
-### If multi-drop is wanted later, the cheap option is out-of-band
+### Multi-drop: the cheap option is out-of-band
 
 Selecting nodes by a board-level enable (strap, GPIO, or SoC control) avoids the entire
 problem: no SSD layer, no CID/TCA, no command layer, and **no voting drive**, because only
@@ -540,6 +558,7 @@ TMSC, whatever the values; the bench, its monitors and knobs are described in th
 | `dmi_fail_capture_sweep -dtm cjtag` | a `PSLVERR` read collected at every idle count reads busy or failed, never success, through the OScan1 link |
 | `dmi_hardreset_race -dtm cjtag` | `dmihardreset` with the held transfer's `PREADY` swept around the abandon: no stale data or status, no phantom transfer, through the OScan1 link |
 | `dmi_hardreset_fail_race -dtm cjtag` | the same sweep with a `PSLVERR` transfer: `op` = 0, `errinfo` = 4, `dmistat` = 0 after the hardreset, through the OScan1 link |
+| `dmi_reset_fail_race -dtm cjtag` | `dmireset` racing a `PSLVERR` completion: the failure is cleared only when it completes before the reset, through the OScan1 link |
 | `dmi_sync_reset_width -dtm cjtag` | a `dbgresetn` pulse of 3 or more `clk_i` edges never fabricates or replays a DMI transfer and the link re-opens, through the OScan1 link (16× only) |
 | `unselected_pins -dtm cjtag` | random edges on the JTAG, UART and I2C inputs during DMI traffic leave every transfer and the unselected outputs unchanged, through the OScan1 link |
 | `cjtag_act_long` | The **standard (long)** connect sequence activates: OAC, EC with SHORT=0, the 24-bit Global Register Load with `SCNFMT = 9`, then the Check Packet. Probes **mid-GRL** — an end-state check is not discriminating, since a short-form-only decoder reads the GRL's leading zeros as a minimal CP, goes Online early, and a later `tap_reset` hides it |
@@ -550,8 +569,8 @@ TMSC, whatever the values; the bench, its monitors and knobs are described in th
 | `cjtag_escape_boundary` | All four escape classes (Table 10-9): 2 changes = no-op, 4 = deselect (Offline), 6 = selection (the activation's own escape), 8 = reset — and an odd count rounds **down** (5 behaves as 4) |
 | `cjtag_escape_reset_high` | released from `dbgresetn_i` with TCKC and TMSC parked high, a 7-change escape still selects (activation works) and a 5-change escape still deselects (the following code is ignored) |
 | `cjtag_escape_5edge` | five changes are a deselection, not a selection: the bits that follow are not taken as an activation |
-| `cjtag_escape_inflight` | a deselection escape and a 20-change escape with a DMI read in flight: `PSEL` drops, no phantom transfer after re-activation (slave released before or after it), `dmistat` 0 / `errinfo` 4, and a fresh round trip; the same escape on an idle link |
-| `cjtag_escape_saturate` | reset escapes of 40, 34 and 66 changes with a read held by the slave: link Offline, `PSEL` drops, then an immediate selection escape + activation: Online, `dmistat` 0 / `errinfo` 4, no phantom transfer, a fresh round trip |
+| `cjtag_escape_inflight` | a deselection escape and a 20-change escape with a DMI read in flight: `PSEL` drops, no phantom transfer after re-activation (completer model released before or after it), `dmistat` 0 / `errinfo` 4, and a fresh round trip; the same escape on an idle link |
+| `cjtag_escape_saturate` | reset escapes of 40, 34 and 66 changes with a read held by the completer model: link Offline, `PSEL` drops, then an immediate selection escape + activation: Online, `dmistat` 0 / `errinfo` 4, no phantom transfer, a fresh round trip |
 | `cjtag_scan_mode` | with `scan_mode_i` high the DUT never drives TMSC (host drives through every TDO phase) and a reset escape does not take the link down; back in functional mode an escape + activation restores a working link |
 | `cjtag_escape_park` | The escape arms exactly once whatever level the DTS parks TMSC at |
 | `cjtag_escape_align` | A reset escape and a selection escape stay contention-free at **all three** packet-phase alignments; the selection sweep pins the drive inhibit between the terminating TCKC fall and the next rise |
@@ -574,7 +593,7 @@ Clause and rule numbers in this page are from IEEE Std 1149.7-2022.
 | 2 | OAC=`0xC` | ✅ **confirmed** | OAC[1:0]=00 selects TAP.7 technology; OAC[3:2]=11 selects Star-2 topology (forces OScan1) |
 | 2b | EC=`0x8` | ✅ **confirmed** | Cl. 11.7.7.2 Table 11-2: bit3 SHORT=1, bit2 PROTECT=0, bits1:0 STATE=00 (Test-Logic-Reset / Run-Test/Idle) |
 | 3 | Fields arrive **LSB-first** | ✅ **confirmed** | EC=1000 → wire order `0,0,0,1`; the RTL decodes EC by field rather than matching a constant |
-| 4 | "Short form" is a spec concept | ✅ **confirmed** | SHORT bit = 1 → Short-Form Selection Sequence; 0 → Standard (Long) Form with Global Register load |
+| 4 | "Short form" is a spec concept | ✅ **confirmed** | SHORT bit = 1 → Short-Form Selection Sequence; 0 → Standard (Long) Form with Global Register Load |
 | 5 | Reset escape = **≥ 8** edges | ✅ **confirmed** | Cl. 10.4.1.1 Table 10-9: "Resets all technologies (generates a Type-3 Reset)" |
 | 6 | 6/7 edges = selection, 4/5 = deselection, 2/3 = custom | ✅ **confirmed** | Table 10-9; Rule 10.4.2 j): *"A TAP.7 Controller with an RSU shall detect all Escapes shown in Table 10-9."* |
 | 7 | OScan1 = nTDI, TMS, TDO | ✅ **confirmed** | — |
@@ -597,6 +616,6 @@ edges for `nsys_trst` (Rule 10.2.2 k) and a move to Run-Test/Idle (Rule 11.9.7.2
 Offline-at-Start-up part needs a preamble of 28 or more alternating TMSC values before
 the Selection Escape (Cl. 11.6.1.2, detailed in 11.9.7).
 
-## License
+## Licence
 
 SPDX-License-Identifier: BSD-3-Clause

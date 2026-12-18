@@ -4,7 +4,7 @@
 
 # I2S driver library
 
-*Bare-metal C driver for the aRVern serial-audio master: the register overlay, rate
+*Bare-metal C driver for the aRVern serial-audio controller: the register overlay, rate
 selection, format and stream control, FIFO transfers, thresholds, interrupts and the
 `MDELEG` gates.*
 
@@ -15,7 +15,7 @@ selection, format and stream control, FIFO transfers, thresholds, interrupts and
 | `src/apb_i2s.c` | Set-up, rate selection, stream control, FIFO transfers, `MDELEG` |
 
 The driver keeps no global state and touches only the IP's registers; the PLIC and the
-core's interrupt enables live elsewhere. Reference: [`doc/apb_i2s.md`](../doc/apb_i2s.md).
+core's interrupt enables live elsewhere. Reference: [`doc/apb_i2s.md`](https://arvern-silicon.com/docs/ips/apb_i2s/).
 
 ## Example: playing a mono buffer on an I2S amplifier
 
@@ -60,8 +60,8 @@ void audio_play(const int16_t *pcm, unsigned samples)   /* samples even */
 
 - `apb_i2s_rate()` searches the `MDIV` / `RATIO` pairs for the closest rate; pass a ratio
   mask to keep to the ratios a device accepts (bit 0: 256 … bit 4: 1024).
-- `apb_i2s_configure()` returns `APB_I2S_ERR_BUSY` while the engine runs: `CLKDIV` and
-  `FORMAT` writes would be ignored. It returns `APB_I2S_ERR_PARAM` for an `rx_dly` past
+- `apb_i2s_configure()` returns `APB_I2S_ERR_BUSY` while `CTRL.EN`, `TX_ON` or `RX_ON` is set
+  or `STATUS.RUNNING` reads 1: `CLKDIV` and `FORMAT` writes would be ignored. It returns `APB_I2S_ERR_PARAM` for an `rx_dly` past
   the capture window (`rx_dly + 2 > 2H`, H the `BCLK` half-period in `pclk` cycles).
 - `apb_i2s_stop()` clears the streams, waits for `STATUS.TX_ACTIVE` and `RX_ACTIVE` to
   fall (the frames in progress complete; the last one is silence), clears `EN` and waits

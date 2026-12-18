@@ -26,12 +26,13 @@ for line in open(os.path.join(RUN, 'run_all')):
         tag = '__'.join([test] + [x.split('=')[0].lower() for x in d])
         jobs.append((tag, 'tb_ahb_interconnect', 'submit.f', test, d))
         continue
-    m = re.match(r'\./run_(default_subordinate|fused_rom|fused_sram)\s*(\w*)', s)
+    m = re.match(r'\./run_(default_subordinate|fused_rom|fused_sram|x_split)\s*(\w*)', s)
     if m:
-        unit, sel = m.group(1), m.group(2) or 'rr'
+        unit = m.group(1)
+        sel  = m.group(2) or ('async' if unit == 'x_split' else 'rr')
         top = {'default_subordinate': 'tb_ahb_default_subordinate', 'fused_rom': 'tb_ahb_fused_rom_ctrl',
-               'fused_sram': 'tb_ahb_fused_sram_ctrl'}[unit]
-        d = ['FUSED_FIXED_B_PRIO'] if sel == 'fixb' else []
+               'fused_sram': 'tb_ahb_fused_sram_ctrl', 'x_split': 'tb_ahb_x_split'}[unit]
+        d = ['FUSED_FIXED_B_PRIO'] if sel == 'fixb' else ['ASYNC_RST_EN=0'] if sel == 'sync' else []
         jobs.append(('unit_%s_%s' % (unit, sel), top, 'submit_%s.f' % unit, '-', d))
 for tag, top, sub, stim, d in jobs:
     if tag in seen:

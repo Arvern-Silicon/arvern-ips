@@ -61,6 +61,9 @@ DEFAULT_TESTS = [
     "ahb_corner_trio",
     "mtimer_deep_sleep_zero_edge",
     "mtimer_mtime_write_tick_walk",
+    "mtimer_stoptime",
+    "mtimer_stoptime_edges",
+    "mtimer_stoptime_walk",
 ]
 
 # Tests that exercise the hclk<->clk_lf boundary, and are therefore the ones
@@ -85,12 +88,16 @@ MTIMER_CDC_TESTS = [
     "mtimer_data_patterns",
     "mtimer_mtime_load_mtip",
     "mtimer_deep_sleep_zero_edge",
+    "mtimer_stoptime",
+    "mtimer_stoptime_edges",
+    "mtimer_stoptime_walk",
 ]
 MULTIHART_TESTS = [
     "mswi_multihart",
     "mtimer_multihart",
     "sswi_multihart",
     "mtimer_hart_sweep",
+    "mtimer_stoptime",
 ]
 
 SIM_CONFIGS = [

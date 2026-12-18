@@ -17,7 +17,7 @@ and wants stock tooling. (For the same capability on two pins, see
 [UART](arv_dtm_uart.md) and [I2C](arv_dtm_i2c.md) transports.)
 
 > This page documents the **JTAG-specific** TAP, register model, and busy/sticky
-> semantics. The shared parts — the `arv_dtm_dmi_master` APB4 master, the TCK ⇄
+> semantics. The shared parts — the `arv_dtm_dmi_master` APB4 manager, the TCK ⇄
 > hclk CDC, the always-on-clock integration rule, the reset contract and the DFT
 > rule — live in the hub doc **[`arv_dtm.md`](arv_dtm.md)**. Read that first.
 
@@ -38,13 +38,13 @@ shared `arv_dtm_dmi_master`) the TCK→hclk crossing.
 - [OpenOCD](#openocd)
 - [DFT / scan](#dft--scan)
 - [Verification](#verification)
-- [License](#license)
+- [Licence](#licence)
 
 ## Parameters
 
 | Parameter | Default | Description |
 |-----------|---------|-------------|
-| `IDCODE_BASE` | `28'h000_01F7` | IDCODE`[27:0]` returned after Test-Logic-Reset. Bit 0 **must** be 1 (IEEE 1149.1). Bits `[11:1]` default to Arvern Silicon's JEDEC identity (see below); an integrator ships its own. Part-number `[27:12]` defaults to `0x0000` and is yours to set at integration. The version field `[31:28]` is **not** in this parameter — it is the `idcode_version_i` port, so it can be revised by ECO; see [arv_dtm.md](arv_dtm.md#part-number-catalog). |
+| `IDCODE_BASE` | `28'h000_01F7` | IDCODE`[27:0]` returned after Test-Logic-Reset. Bit 0 **must** be 1 (IEEE 1149.1). Bits `[11:1]` default to Arvern Silicon's JEDEC identity (see below); an integrator ships its own. Part-number `[27:12]` defaults to `0x0000` and is yours to set at integration. The version field `[31:28]` is **not** in this parameter — it is the `idcode_version_i` port, so it can be revised by ECO; see [arv_dtm.md](arv_dtm.md#part-number-catalogue). |
 | `IDLE_HINT`  | `3'd3`         | `dtmcs.idle`: Run-Test/Idle cycles the debugger is hinted to insert between DMI accesses. A **throughput** knob, not a correctness one — see [Choosing `IDLE_HINT`](#choosing-idle_hint). |
 | `ARST_EN`    | `1'b1`         | Reset style of the `hclk` side — `1` = async active-low (default), `0` = synchronous. The TCK side is asynchronously reset in every build. |
 
@@ -57,9 +57,9 @@ under `translate_off`); synthesis does not check it.
 
 The 32-bit IDCODE has one part IEEE 1149.1 actually governs — bit 0 (fixed `1`)
 and bits `[11:1]` (the *manufacturer identity*). Bits `[31:12]` (version,
-part-number) carry no standard meaning at all; they're free for whoever
-integrates this IP to use however they like (see
-[Part-number catalog](arv_dtm.md#part-number-catalog) in the hub doc for how
+part-number) carry no standard meaning at all; whoever integrates this IP
+is free to use them as they like (see
+[Part-number catalogue](arv_dtm.md#part-number-catalogue) in the hub doc for how
 Arvern uses that field for its own boards).
 
 **The manufacturer field**, per **IEEE Std 1149.1-2001 §12.2.1**, rule (a)(2)
@@ -99,13 +99,14 @@ IDCODE default (part-number left at 0x0000) = 32'h0000_01F7
 Because the compressed field is only 11 bits wide (2032 codes) against JEP106's
 much larger space, this is a documented, *lossy* compression: bank 18 and bank
 34 (and every other bank an exact multiple of 16 apart) alias to the same
-`manufacturer_field`. That's how the standard is written, not a shortcut this
+`manufacturer_field`. That is how the standard is written, not a shortcut this
 IP takes — there is no way to represent a bank above 16 exactly in 11 bits. The
 core's `mvendorid` CSR (0xF11) carries the same JEDEC identity with the full,
-un-compressed encoding (RISC-V Privileged spec §3.1.1 — bits `[31:7]` = bank −
-1 with no modulo, bits `[6:0]` = the final byte, parity stripped) and is the
-place to look for the exact, non-aliased vendor identity; see the core's
-[`integration_guide.md`](https://github.com/Arvern-Silicon/arvern/blob/main/doc/integration_guide.md#core-identity-registers-mvendorid--marchid--mimpid).
+un-compressed encoding (RISC-V Privileged spec §3.1.2 — bits `[31:7]` = bank −
+1 with no modulo, bits `[6:0]` = the final byte, parity stripped). Unlike
+`IDCODE`, `mvendorid` is exact, so it is the place to look for the non-aliased
+vendor identity; see the core's
+[`integration_guide.md`](https://arvern-silicon.com/docs/core/integration_guide/#core-identity-registers-mvendorid--marchid--mimpid).
 
 If you integrate this IP under your own company's JEDEC assignment, override
 `IDCODE_BASE[11:1]` with your own `manufacturer_field` computed the same
@@ -124,7 +125,7 @@ scan_mode_i                          input     1 = test mode (shift and capture)
 
 // DMI side (hclk domain; the arv_dtm wrapper binds hclk_i to its clk_i)
 hclk_i, dbgresetn_i                  inputs
-// + the aRVern DMI bus (APB4 master) — see arv_dtm.md
+// + the aRVern DMI bus (APB4 manager) — see arv_dtm.md
 ```
 
 - `tdo_oe_o` gates the bidirectional TDO pad: drive TDO only when `tdo_oe_o` is
@@ -139,7 +140,8 @@ hclk_i, dbgresetn_i                  inputs
   optional. `jtag_no_trst` covers the pulled-up case.
 - **Pad requirements.** IEEE 1149.1 mandates pull-ups on `tms_i` and `tdi_i` so an
   unconnected input reads as logic 1; `trst_n_i` needs one too when it is not driven by
-  the SoC (the reference FPGA project applies all three for a JTAG build). `tck_i`
+  the SoC (the DE0-Nano-SoC reference project pulls up TMS, TDI and TDO for a JTAG build and
+  ties `trst_n_i` high inside the FPGA top, so it has no TRST pad). `tck_i`
   should use a clean-edge (Schmitt) pad: the TAP deliberately applies no input
   filtering — you cannot debounce a clock, and TMS/TDI are setup/hold-timed to TCK by
   the probe, so they are synchronous inputs. A runt on a long cable causes a protocol
@@ -181,6 +183,25 @@ hclk_i, dbgresetn_i                  inputs
   [Cold attach](arv_dtm.md#cold-attach--dbg_wakeup_o).
 
 ## Register model
+
+<details>
+<summary>New to JTAG? How a scan works</summary>
+
+JTAG reaches a chip through four pins, plus an optional reset (TRST): a clock (TCK), a
+mode select (TMS), data in (TDI) and data out (TDO). Inside, a small state machine, the TAP controller, moves on every
+TCK according to TMS. Two paths through it matter: one shifts a new instruction into
+the instruction register (IR), the other shifts data through the register that
+instruction selects (a DR). Shifting is serial: on every clock in a Shift state one bit
+goes in on TDI and one comes out on TDO, so reading a register and writing it happen in
+the same scan. Five clocks with TMS = 1 bring the TAP back to Test-Logic-Reset from any
+state.
+
+</details>
+
+![Animation of the JTAG TAP: the state machine is clocked with TMS and TDI; a DR scan reads the IDCODE, then an IR scan selects DTMCS and a DR scan reads it, low bit first](anim/jtag_tap.gif "interactive:jtag-tap")
+
+*On the [documentation website](https://arvern-silicon.com/docs/ips/arv_dtm_jtag/) this figure is interactive: step through the scans, or
+drive TMS and TDI yourself.*
 
 Every access is a JTAG scan: TMS walks the TAP into Capture-DR (or Capture-IR),
 shifts the selected register **LSB-first** through TDI/TDO in Shift-DR, and commits
@@ -241,7 +262,7 @@ then has no way to tell whether the Debug Module rejected the access or somethin
 wrong in the link itself.
 
 This DTM implements it, because the DMI master already distinguishes the one case the
-spec lets us name precisely:
+spec names precisely:
 
 | Value | Meaning | Reported when |
 |---|---|---|
@@ -260,7 +281,7 @@ OpenOCD decodes and prints this field, so it is what a human sees in a failing s
 
 This is the subtle part the `dtmcs.idle` hint exists to manage, and the focus of
 `dmi_busy_recover.v`. (These `busy`/`failed` op-response codes are a DTM-level
-concept synthesized from the CDC/sticky state; the core's DMI boundary itself never
+concept derived from the CDC/sticky state; the core's DMI boundary itself never
 raises `pslverr`.)
 
 - **Primary busy (read-back-too-early):** if the debugger reads the dmi register
@@ -277,7 +298,7 @@ raises `pslverr`.)
 - While any sticky error is set, `dmistat` and the dmi `op` field report it, and
   further DMI ops are **dropped**.
 - **Recovery:** `dtmcs.dmireset` (write 1) clears the sticky error without
-  disturbing an outstanding transaction; after it, the originally-requested
+  disturbing an outstanding transaction; after it, the originally requested
   read's data is returned with success — or, if that operation failed while busy
   was latched, the failure is reported instead (`op` = 2, `errinfo` = 3) and a
   second `dmireset` clears it (`dmi_fail_behind_busy`). `dtmcs.dmihardreset`
@@ -312,7 +333,7 @@ and the Capture-DR that reads the result is two TAP clocks after the last idle c
 idle  ≥  2 + ceil( (5 + W) × f_TCK / f_hclk )
 ```
 
-*W* is the DMI slave's wait-state count — 1 for `arv_debug_dm`, more behind a bridge.
+*W* is the DMI completer's wait-state count — 1 for `arv_debug_dm`, more behind a bridge.
 The default of 3 holds while `f_hclk ≥ (5 + W) · f_TCK` (6·f_TCK with the aRVern DM).
 
 Two of those terms are the **integrator's**, not the IP's: `f_hclk`, and *W* — a DM
@@ -330,7 +351,8 @@ rather than a constant.
 rely on the busy/`dmireset` path instead, which still works — just more slowly.
 
 `jtag_idle_hint` reads the advertised value back and uses exactly that many idle cycles
-at one wait state; the bench's TCK-to-hclk ratio of 3.1 never returns busy.
+at one wait state; at the bench's TCK-to-hclk ratio of 3.1 it never returns busy. The
+idle bound of the hub page is sufficient, not tight: this ratio is below it.
 
 ## Synthesis constraints
 
@@ -404,8 +426,8 @@ is oversampled and needs no clock — see [`arv_dtm_i2c.md`](arv_dtm_i2c.md).)
 The DTM presents a standard JTAG DTM, so a stock `riscv` target with the matching
 IDCODE works. Because aRVern uses the frozen-hart / abstract-access model with **no
 program buffer**, configure OpenOCD for System Bus memory access
-(`riscv set_mem_access sysbus`). A GDB-server starting point — here driving the TAP
-through an Adafruit **FT232H** (MPSSE) and serving GDB on `localhost:3333` for an IDE
+(`riscv set_mem_access sysbus`). Below is a GDB-server starting point: it drives the TAP
+through an Adafruit **FT232H** (MPSSE) and serves GDB on `localhost:3333` for an IDE
 such as CLion. It is the DE0-Nano-SoC reference project's
 [`arvern-ft232h-gdb.cfg`](https://github.com/Arvern-Silicon/arvern-soc/blob/main/fpga/alteral_de0_nano_soc/debug/arvern-ft232h-gdb.cfg)
 with the IP's default IDCODE; confirm the IDCODE and IR length on your own build (see
@@ -425,7 +447,7 @@ reset_config none
 
 # aRVern TAP: 5-bit IR; IDCODE is parameterizable (mismatch only warns). This is
 # arv_dtm's own unassigned-part-number default -- an integrator's actual board
-# reports whatever they set at integration (see "Part-number catalog" in
+# reports whatever they set at integration (see "Part-number catalogue" in
 # arv_dtm.md); the DE0-Nano-SoC reference board, for example, is 0x080001F7.
 jtag newtap arvern cpu -irlen 5 -expected-id 0x000001F7
 target create arvern.cpu riscv -chain-position arvern.cpu
@@ -469,11 +491,11 @@ output does). The rule and the full table are in the hub's
 ## Verification
 
 The unified bench (`tb_arv_dtm.v` + `jtag_tasks.v`) drives the DUT through its JTAG
-pins only, with the shared behavioral DMI slave (`dmi_slave_model.v`). The BFM changes
+pins only, with the shared behavioural DMI completer model (`dmi_slave_model.v`). The BFM changes
 TDI/TMS on the falling edge of TCK and samples TDO on the rising edge (IEEE 1149.1),
 `tap_reset` spends exactly five TMS=1 clocks, and TCK runs against `hclk` at a
-non-integer ratio with a randomized start phase so the CDC is exercised across
-alignments. `tdo_oe_o` is checked on every TCK edge against an independent TAP model,
+non-integer ratio with a randomised start phase so the CDC is exercised across
+alignments. `tdo_oe_o` is checked on every rising TCK edge against an independent TAP model,
 and the DMI port against an APB4 protocol monitor. The bench, its monitors and knobs
 and the `run_all` builds are described in the hub's
 [Verification](arv_dtm.md#verification).
@@ -481,7 +503,7 @@ and the `run_all` builds are described in the hub's
 | Test | Checks |
 |------|--------|
 | `dmi_rdwr`         | transport-neutral DMI write/read round-trip across the CDC at several addresses and hclk-side latencies (incl. `slave_latency = 1`, the aRVern Debug Module's single wait state). Runs on JTAG by default (`-dtm jtag`); the same stimulus also runs over cJTAG, UART and I2C. |
-| `dmi_walk`         | walking-ones/zeros over the 7-bit DMI address and 32-bit data, five rounds, each written, checked in the slave and read back (address aliasing); the Capture-DR address field matches (also `-dtm uart/i2c/cjtag`) |
+| `dmi_walk`         | walking-ones/zeros over the 7-bit DMI address and 32-bit data, five rounds, each written, checked in the completer model and read back (address aliasing); the Capture-DR address field matches (also `-dtm uart/i2c/cjtag`) |
 | `idcode_bypass`    | IDCODE read after TLR; IR auto-reload of IDCODE; 1-bit BYPASS pass-through. |
 | `jtag_ir_unassigned` | every unassigned IR opcode (all but `0x01`/`0x10`/`0x11`) selects the 1-bit BYPASS DR, Capture-IR reads `00001`, no DMI transfer is launched; IDCODE/`dtmcs`/`dmi` work afterwards |
 | `idcode_alt`       | every bit of the IDCODE DR carries data: the DUT elaborated with `0xAAAAAAAB` reads it back. |
@@ -494,15 +516,16 @@ and the `run_all` builds are described in the hub's
 | `dmi_busy_secondary` | a real op launched while one is in flight is dropped, never queued. |
 | `jtag_idle_hint`   | settling exactly `dtmcs.idle` cycles at one wait state never returns busy. |
 | `dmi_hardreset`    | `dmihardreset` forgets an outstanding op with no deadlock; a fresh transaction then succeeds. |
-| `dmi_hardreset_abort` | `dmihardreset` abandons the transfer on the bus: `PSEL`/`PENABLE` drop and no `PREADY` handshake completes once the slave is released. |
+| `dmi_hardreset_abort` | `dmihardreset` abandons the transfer on the bus: `PSEL`/`PENABLE` drop and no `PREADY` handshake completes once the completer model is released. |
 | `dmi_status_recover` | `dmireset`/`dmihardreset` clear the *reported* status (`dmistat` and the dmi `op` field) before any new op; a hardreset does not re-latch a stale failed status. |
 | `dmi_capture_addr` | after a successful read the Capture-DR `address` field is the address read from. |
 | `dmi_reset_cross`  | an asymmetric `trst_n` / `dbgresetn` pulse never fabricates a DMI transaction; the bus stays idle and a fresh transaction round-trips afterwards. |
-| `dmi_fail_capture_sweep` | a `PSLVERR` read collected after 0–12 idle cycles at slave latencies 0–5 (0 to 5 wait states) always reads busy or failed, never success — including the capture on the edge the op retires. Also over cJTAG (16× and 8×). |
+| `dmi_fail_capture_sweep` | a `PSLVERR` read collected after 0–12 idle cycles at completer latencies 0–5 (0 to 5 wait states) always reads busy or failed, never success — including the capture on the edge the op retires. Also over cJTAG (16× and 8×). |
 | `dmi_fail_behind_busy` | a read that fails after busy was captured is reported failed (`op` = 2, `errinfo` = 3) on the scan repeated after `dmireset`; a second `dmireset` clears it. |
 | `dmi_probe_reset_access` | `trst_n` pulsed at 1 ns steps across a write's SETUP and ACCESS cycles: the subordinate sees the whole write or none, nothing else is written, and the link recovers. |
 | `dmi_hardreset_race` | `dmihardreset` with the held transfer's `PREADY` swept from 4 `hclk` cycles before to 4 after the abandon (JTAG and cJTAG): no stale data or status, no phantom transfer, a fresh read returns its own value. |
 | `dmi_hardreset_fail_race` | the same sweep with a `PSLVERR` transfer: after the hardreset `op` = 0, `errinfo` = 4, `dmistat` = 0; a genuine failure afterwards still reports 2 / 3. |
+| `dmi_reset_fail_race` | `dmireset` racing a transfer that completes with `PSLVERR`, swept across the scan's Update-DR: a completion before the reset is cleared (`op` = 0); one on the same edge or later still reports `op` = 2, `errinfo` = 3. With a busy sticky set first, the failure waits behind it and the next scan reports `op` = 2 whatever the alignment. |
 | `jtag_pause_long` | DMI and IR scans held in Pause-DR / Pause-IR for 3–8 cycles, resumed through Exit2 → Shift or ended through Exit2 → Update: exactly the shifted op executes, the IR takes the shifted value. |
 | `jtag_capture_exit` | Capture → Exit1 → Update with no shift: on `dmi` the captured op is the update's — after a success a nop (no transfer, capture unchanged), with a sticky failed or busy it is dropped (no transfer, `dmireset` recovers the held read); on `dtmcs` no reset strobe; on the IR, IDCODE is selected. Also over cJTAG (16× and 8×). |
 | `jtag_reset_first_edge` | after a `trst_n` or `dbgresetn` release the documented opening works at every TCK phase, and exactly two leading TCK edges are ignored. |
@@ -517,6 +540,6 @@ cd sim/rtl_sim/run
 ./run_all                  # whole block-level suite
 ```
 
-## License
+## Licence
 
 BSD-3-Clause. See the repository root `LICENSE`.

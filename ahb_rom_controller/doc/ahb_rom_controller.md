@@ -4,7 +4,7 @@
 
 # AHB ROM Controller
 
-*Parameterizable AHB ROM controller with single-cycle read latency.*
+*Parameterisable AHB ROM controller with single-cycle read latency.*
 
 ---
 
@@ -31,7 +31,7 @@
   - [Lint](#lint)
   - [Running](#running)
 - [Synthesis](#synthesis)
-- [License](#license)
+- [Licence](#licence)
 
 ---
 
@@ -167,8 +167,8 @@ protocol requires during reset.
   completing read address-phase cycle. The macro must drive that word on
   `rom_dout_i` throughout cycle *N+1*, whatever `rom_cen_o` is in *N+1*
   (it is already high again after an isolated read), with no further
-  register stage and no wait state or ready handshake. `rom_dout_i` is
-  looked at in no other cycle and need not hold. `rom_addr_o` is
+  register stage and no wait state or ready handshake. The controller
+  reads `rom_dout_i` in no other cycle, so the data need not hold. `rom_addr_o` is
   `haddr_i[MEM_ADDRW+1:2]` unqualified: it changes freely while
   `rom_cen_o` is high, including during transfers to other subordinates;
   a macro that requires a stable address while disabled needs an external
@@ -216,9 +216,10 @@ protocol requires during reset.
 
 ### Lint waivers
 
-Same `_unused` postfix convention as the rest of the aRVern IP family —
-unused inputs, or the unused bits of an input, are tied to sink wires
-whose names end in `_unused`, allowing a single tool-agnostic waiver rule.
+The IP follows the `_unused` suffix convention of the rest of the aRVern
+IP family: unused inputs, or the unused bits of an input, are tied to sink
+wires whose names end in `_unused`, so a single tool-agnostic rule waives
+them.
 Signals tied off in this IP: `hwdata_unused`, `hsize_unused`,
 `htrans0_unused`, `haddr10_unused`. See
 [`arv_custom_csr.md`](../../arv_custom_csr/doc/arv_custom_csr.md#lint-waivers)
@@ -231,7 +232,7 @@ for the per-tool waiver recipes.
 All transfers use the AHB two-phase pipeline: the address phase (APH) on
 cycle N drives `rom_cen_o` and `rom_addr_o`; the data phase (DPH) on
 cycle N+1 returns the word on `hrdata_o`. Colours in the waveforms link
-each APH to its matching DPH so the pipeline beats are visually traceable.
+each APH to its matching DPH.
 
 ### Single read
 
@@ -262,6 +263,19 @@ AND with `rd_active = 0`) when no DPH is active.
 
 ### Write → ERROR
 
+<details>
+<summary>New to AHB error responses? Why an ERROR takes two cycles</summary>
+
+A subordinate that cannot complete a transfer answers with `HRESP` = ERROR instead of
+OKAY. AHB makes that answer two cycles long. In the first, `HREADY` is low: the
+pipeline stalls, so the manager's next address phase, already on the bus, is not
+taken and must be held. In the second, `HREADY` is high again: the manager either lets
+that next transfer go ahead or cancels it by driving IDLE. A ROM cannot be written, so
+this controller answers every write with this ERROR and leaves the ROM untouched;
+reads complete in one cycle with OKAY.
+
+</details>
+
 A write address phase sampled in cycle N produces no ROM command and the
 two-cycle ERROR in N+1 and N+2. For an isolated write (manager IDLE
 afterwards):
@@ -281,6 +295,12 @@ starts a fresh first ERROR cycle in N+3 — two ERRORs never merge. A read
 sampled in N+2 drops `rom_cen_o` in N+2 and returns its word in N+3 with
 OKAY. A read whose data phase is N (read followed by write) delivers its
 data in N as usual. `hrdata_o` is `0` in both ERROR cycles.
+
+![Animation of the ROM controller cycle by cycle: a write answered with the two-cycle ERROR while the next read is held, then the same sequence with the manager cancelling the held read](anim/rom_error.gif "interactive:rom-error")
+
+*On the [documentation website](https://arvern-silicon.com/docs/ips/ahb_rom_controller/) this figure is interactive: pick an example
+or edit up to six reads, writes and idle cycles, choose whether the manager cancels the
+transfer after an ERROR, and step through the cycles.*
 
 ### Stalled address phase
 
@@ -368,10 +388,10 @@ prints `SIMULATION PASSED` when `error == 0`.
 
 ### Builds
 
-`run_all` runs every test in four builds: the RTL defaults (bench
-`MEM_SIZE = 2048`, asynchronous reset), synchronous reset
+`run_all` runs every test in four builds: the bench default (`MEM_SIZE = 2048`,
+asynchronous reset), synchronous reset
 (`-D ASYNC_RST_EN=0`, logs `<test>-sync.log`), a large ROM
-(`-D MEM_SIZE=65536`, `<test>-mem64k.log`) and the minimum ROM
+(`-D MEM_SIZE=65536 -D VERY_LONG_TIMEOUT`, `<test>-mem64k.log`) and the minimum ROM
 (`-D MEM_SIZE=8`, `<test>-mem8.log`), which runs only the tests that stay
 inside two words. A single test takes the same defines through
 `SIM_EXTRA_DEFINES`, e.g. `SIM_EXTRA_DEFINES="-D MEM_SIZE=8" ../bin/runsim
@@ -460,9 +480,9 @@ one `./run_syn` stops and prints the list it found.
 The configurations are `default` (RTL defaults), `sync_rst`
 (`ASYNC_RST_EN = 0`: the synchronous-reset branch of `arv_ipdff` and the
 matching DFT reset declaration), `mem8` (`MEM_SIZE = 8`, a one-bit word
-address) and `mem64k` (`MEM_SIZE = 65536`). A `-rtl_config` build also
-snapshots its reports to `results_sweep/<label>/`; `-rtl_sweep` builds
-every entry and writes `results_sweep/sweep_summary.log`, one line per
+address) and `mem64k` (`MEM_SIZE = 65536`). `-rtl_sweep` builds every
+entry, copies each build's `report.*` to `results_sweep/<label>/` (log in
+`results_sweep/<label>.log`) and writes `results_sweep/sweep_summary.log`, one line per
 configuration with its timing violations, unconstrained endpoints and DFT
 DRC violations — a build is `PASS` only when all three are zero.
 
@@ -504,6 +524,6 @@ Outputs land in `synthesis/synopsys/results/`:
 
 ---
 
-## License
+## Licence
 
 BSD 3-Clause — see [`LICENSE`](../../LICENSE) at the repo root.

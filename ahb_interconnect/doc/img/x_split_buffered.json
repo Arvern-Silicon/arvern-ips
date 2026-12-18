@@ -1,0 +1,31 @@
+{
+  "signal": [
+    { "name": "hclk_i",           "wave": "p......" },
+    [ "Manager",
+      { "name": "m_htrans_i",     "wave": "x35.x..", "data": ["NONSEQ", "NONSEQ"] },
+      { "name": "m_haddr_i",      "wave": "x35.x..", "data": ["A (sub)", "B (fabric)"] },
+      { "name": "sel_i",          "wave": "010...." },
+      { "name": "m_hready_o",     "wave": "1.0101." },
+      { "name": "m_hrdata_o",     "wave": "x..3x5x", "data": ["D(A)", "D(B)"] }
+    ],
+    [ "Extra subordinate",
+      { "name": "s_hsel_o",       "wave": "010...." },
+      { "name": "s_hready_o",     "wave": "1.0101." },
+      { "name": "s_hreadyout_i",  "wave": "1.01..." },
+      { "name": "s_hrdata_i",     "wave": "x..3x..", "data": ["D(A)"] }
+    ],
+    [ "ahb_x_split",
+      { "name": "dph_s",          "wave": "0.1.0.." },
+      { "name": "pend",           "wave": "0...10." }
+    ],
+    [ "Fused fabric m_x",
+      { "name": "f_htrans_o",     "wave": "2...52.", "data": ["IDLE", "NONSEQ", "IDLE"] },
+      { "name": "f_haddr_o",      "wave": "x...5x.", "data": ["B"] },
+      { "name": "f_hready_i",     "wave": "1......" },
+      { "name": "f_hrdata_i",     "wave": "x....5x", "data": ["D(B)"] }
+    ],
+    {}
+  ],
+  "head": { "text": "ahb_x_split: a fabric fetch issued in the last cycle of a subordinate data phase" },
+  "config": { "hscale": 2, "fontsize": 8 }
+}

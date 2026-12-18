@@ -595,6 +595,113 @@ assign m1_hmaster_tag = {m1_haddr_d[2] & m1_hready, 3'b111};
         wire [32*NR_S_X_SRAM-1:0] dut_sram_din;
         wire  [4*NR_S_X_SRAM-1:0] dut_sram_wen;
 
+`ifdef FUSED_ONE_NX
+        // one non-executable manager (m1): no arbiter on the data side, grant = request (as an
+        // integration with a single data manager); m2 stays idle
+        ahb_interconnect_fused #(
+            .NR_M             ( 1                        ),
+            .NR_S_X_ROM       ( NR_S_X_ROM               ),
+            .NR_S_X_SRAM      ( NR_S_X_SRAM              ),
+            .NR_S_NX          ( NR_S-NR_S_X              ),
+            .HAUSER_W         ( HAUSER_W                 ),
+            .M_NX_HMASTER_TAG ( {4'h0, MGR1_HMASTER_TAG} ),
+            .ASYNC_RST_EN     ( ASYNC_RST_EN             ),
+`ifdef FUSED_B_APH_REG
+            .X_SRAM_B_APH_REG ( 32'h1                    ),
+`endif
+`ifdef FUSED_FIXED_B_PRIO
+            .FIXED_B_PRIO     ( 1'b1                     )
+`else
+            .FIXED_B_PRIO     ( 1'b0                     )
+`endif
+        ) dut (
+
+        // AHB CLOCK & RESET
+            .hclk_i                ( dut_hclk                                                ),
+            .hresetn_i             ( hresetn                                                 ),
+
+            .hclk_en_o             ( dut_hclk_en                                             ),
+
+        // EXECUTABLE AHB BUS MANAGER INTERFACE
+            .m_x_haddr_i           ( m0_haddr_d & {32{m0_hready}}                              ),
+            .m_x_hauser_i          ( m0_hauser_d                                               ),
+            .m_x_hburst_i          ( m0_hburst_d                                               ),
+            .m_x_hmastlock_i       ( m0_hmastlock_d                                            ),
+            .m_x_hprot_i           ( m0_hprot_d                                                ),
+            .m_x_hsize_i           ( m0_hsize_d                                                ),
+            .m_x_htrans_i          ( m0_htrans_d                                               ),
+            .m_x_hwdata_i          ( m0_hwdata_d                                               ),
+            .m_x_hwrite_i          ( m0_hwrite_d                                               ),
+
+            .m_x_hrdata_o          ( m0_hrdata_dut                                               ),
+            .m_x_hready_o          ( m0_hready_dut                                               ),
+            .m_x_hresp_o           ( m0_hresp_dut                                                ),
+
+        // NON-EXECUTABLE AHB MANAGER INTERFACES
+            .m_nx_haddr_i          (m1_haddr_d & {32{m1_hready}}),
+            .m_nx_hauser_i         (m1_hauser_d),
+            .m_nx_hburst_i         (m1_hburst_d),
+            .m_nx_hmaster_i        (m1_hmaster_tag_d),
+            .m_nx_hmastlock_i      (m1_hmastlock_d),
+            .m_nx_hprot_i          (m1_hprot_d),
+            .m_nx_hsize_i          (m1_hsize_d),
+            .m_nx_htrans_i         (m1_htrans_d),
+            .m_nx_hwdata_i         (m1_hwdata_d),
+            .m_nx_hwrite_i         (m1_hwrite_d),
+
+            .m_nx_hrdata_o         (m1_hrdata_dut),
+            .m_nx_hready_o         (m1_hready_dut),
+            .m_nx_hresp_o          (m1_hresp_dut),
+
+        // ARBITER INTERFACE for NON-EXECUTABLE MANAGERS
+            .m_nx_grant_i          ( m_request[0]                                            ),
+            .m_nx_request_o        ( m_request[0]                                            ),
+
+        // ADDRESS DECODER INTERFACES (FOR ALL SUBORDINATES)
+            .s_decoder_1hot_i      ( s_decoder_1hot                                          ),
+            .s_decoder_addr_o      ( s_decoder_addr                                          ),
+
+        // ADDRESS DECODER INTERFACES (FOR EXECUTABLE SUBORDINATES ONLY)
+            .s_x_decoder_1hot_i    ( s_x_decoder_1hot[NR_S_X-1:0]                            ),
+            .s_x_decoder_addr_o    ( s_x_decoder_addr                                        ),
+
+        // FUSED ROM CONTROLLER MEMORY INTERFACE  (slot 0 = low decoder bit)
+            .rom_dout_i            ( rom0_dout                                               ),
+            .rom_addr_o            ( dut_rom_addr                                            ),
+            .rom_cen_o             ( dut_rom_cen                                             ),
+            .rom_clk_o             ( dut_rom_clk                                             ),
+
+        // FUSED SRAM CONTROLLER MEMORY INTERFACE (slot 1 = high decoder bit)
+            .sram_dout_i           ( sram0_dout                                              ),
+            .sram_addr_o           ( dut_sram_addr                                           ),
+            .sram_cen_o            ( dut_sram_cen                                            ),
+            .sram_clk_o            ( dut_sram_clk                                            ),
+            .sram_din_o            ( dut_sram_din                                            ),
+            .sram_wen_o            ( dut_sram_wen                                            ),
+
+        // NON-EXECUTABLE AHB SUBORDINATE INTERFACES
+            .s_nx_hrdata_i         ({s3_hrdata,    s2_hrdata                                }),
+            .s_nx_hreadyout_i      ({s3_hreadyout, s2_hreadyout                             }),
+            .s_nx_hresp_i          ({s3_hresp,     s2_hresp                                 }),
+
+            .s_nx_haddr_o          ({s3_haddr,     s2_haddr                                 }),
+            .s_nx_hauser_o         ({s3_hauser,    s2_hauser                                }),
+            .s_nx_hburst_o         ({s3_hburst,    s2_hburst                                }),
+            .s_nx_hmaster_o        ({s3_hmaster,   s2_hmaster                               }),
+            .s_nx_hmastlock_o      ({s3_hmastlock, s2_hmastlock                             }),
+            .s_nx_hprot_o          ({s3_hprot,     s2_hprot                                 }),
+            .s_nx_hready_o         ({s3_hready,    s2_hready                                }),
+            .s_nx_hsel_o           ({s3_hsel,      s2_hsel                                  }),
+            .s_nx_hsize_o          ({s3_hsize,     s2_hsize                                 }),
+            .s_nx_htrans_o         ({s3_htrans,    s2_htrans                                }),
+            .s_nx_hwdata_o         ({s3_hwdata,    s2_hwdata                                }),
+            .s_nx_hwrite_o         ({s3_hwrite,    s2_hwrite                                })
+        );
+        assign m2_hrdata_dut = 32'h0;
+        assign m2_hready_dut = 1'b1;
+        assign m2_hresp_dut  = 1'b0;
+        assign m_request[1]  = 1'b0;
+`else
         ahb_interconnect_fused #(
             .NR_M             ( NR_M-1                   ),
             .NR_S_X_ROM       ( NR_S_X_ROM               ),
@@ -694,6 +801,7 @@ assign m1_hmaster_tag = {m1_haddr_d[2] & m1_hready, 3'b111};
             .s_nx_hwdata_o         ({s3_hwdata,    s2_hwdata                                }),
             .s_nx_hwrite_o         ({s3_hwrite,    s2_hwrite                                })
         );
+`endif
 
         ahb_decoder ahb_decoder_x_inst (
 
@@ -1572,7 +1680,10 @@ initial // Timeout
 integer dph_viol_cnt;
 initial dph_viol_cnt = 0;
 
-`ifdef FUSED
+`ifdef FUSED_ONE_NX
+wire [1:0] dph_owners = { 1'b0,
+                          dut.ahb_manager_mux_inst_nx.AHB_MANAGER_IF[0].ahb_manager_if_inst.m_dph_ongoing };
+`elsif FUSED
 wire [1:0] dph_owners = { dut.ahb_manager_mux_inst_nx.AHB_MANAGER_IF[1].ahb_manager_if_inst.m_dph_ongoing,
                           dut.ahb_manager_mux_inst_nx.AHB_MANAGER_IF[0].ahb_manager_if_inst.m_dph_ongoing };
 `elsif HIPERF

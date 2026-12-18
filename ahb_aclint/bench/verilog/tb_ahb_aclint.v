@@ -78,6 +78,7 @@ reg                  clk_lf;
 integer              lf_high_period;   // high-phase width in ns; defaults to a 50% duty cycle
 reg                  resetn_lf;
 reg                  scan_mode = 1'b0;   // DUT scan_mode_i; only scan-mode tests set it
+reg                  dbg_stoptime = 1'b0;   // DUT dbg_stoptime_i; only the stop-time test sets it
 
 // AHB Subordinate Interface (master-side regs)
 reg           [31:0] haddr;
@@ -287,6 +288,7 @@ wire                 hsmode_d;
 wire          [31:0] hwdata_d;
 wire                 time_req_d;
 wire                 scan_mode_d;
+wire                 dbg_stoptime_d;
 wire                 hresetn_d;
 wire                 resetn_lf_dut_d;
 wire                 tb_force_stall_d;
@@ -299,6 +301,7 @@ assign #1 hsmode_d         = hsmode;
 assign #1 hwdata_d         = hwdata;
 assign #1 time_req_d       = time_req;
 assign #1 scan_mode_d      = scan_mode;
+assign #1 dbg_stoptime_d   = dbg_stoptime;
 assign #1 hresetn_d        = hresetn;
 assign #1 resetn_lf_dut_d  = resetn_lf_dut;
 assign #1 tb_force_stall_d = tb_force_stall;
@@ -331,6 +334,7 @@ ahb_aclint #(
     .resetn_lf_i       ( resetn_lf_dut_d        ),
     .hclk_aon_en_i     ( hclk_aon_en            ),
     .scan_mode_i       ( scan_mode_d            ),   // functional mode unless a test sets it
+    .dbg_stoptime_i    ( dbg_stoptime_d         ),
 
 // AHB-LITE SLAVE INTERFACE
     .hsel_i            ( hsel                   ),

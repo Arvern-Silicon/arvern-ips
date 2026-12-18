@@ -15,7 +15,8 @@
 //                      attach, STATUS.FS_DEV = 1, LINE = 2'b10, no FAIL, the
 //                      bus never driven; a disconnect returns to DETACHED
 //                      with FS_DEV = 0. CMD.RESTART in FS_DETECTED is
-//                      ignored: the device is never driven.
+//                      ignored: the device is never driven. A low-speed
+//                      device attached next enumerates as usual.
 //
 // Doc "States", "Line state, attachment and disconnect", "Transactions",
 // "Attempts", "Register map".
@@ -98,5 +99,10 @@ initial
       chk(f_fs_dev(fs_v) == 1'b0,      "FS_DEV = 0 in DETACHED");
       wait_ms(1.0);
       fs_watch = 1'b0;
+
+      // A low-speed device next: enumerated as usual
+      enumerate(dev.P_KBD, C_EN | C_BOOT | C_IDLE0, 600.0);
+      rdv(R_STATUS, fs_v);
+      chk(f_fs_dev(fs_v) == 1'b0,      "FS_DEV = 0 for a low-speed device");
       stimulus_done = 1;
    end

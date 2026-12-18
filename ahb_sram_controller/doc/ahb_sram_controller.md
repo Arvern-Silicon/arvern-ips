@@ -4,7 +4,7 @@
 
 # AHB SRAM Controller
 
-*Parameterizable AHB SRAM controller with single-cycle latency and read-after-write hazard handling.*
+*Parameterisable AHB SRAM controller with single-cycle latency and read-after-write hazard handling.*
 
 ---
 
@@ -22,7 +22,7 @@
   - [Single read](#single-read)
   - [Single write](#single-write)
   - [Pipelined back-to-back reads](#pipelined-back-to-back-reads)
-  - [Read after write (RPW)](#read-after-write-rpw)
+  - [Read after write (`READ_PENDING_WRITE`)](#read-after-write-read_pending_write)
   - [Stalled address phase](#stalled-address-phase)
 - [Repository layout](#repository-layout)
 - [Verification](#verification)
@@ -32,7 +32,7 @@
   - [Lint](#lint)
   - [Running](#running)
 - [Synthesis](#synthesis)
-- [License](#license)
+- [Licence](#licence)
 
 ---
 
@@ -105,7 +105,8 @@ gates and combinational glue:
   on the clock edge with `0`. The write command, the pause and the
   restore decode the registered state on full compares, so an illegal
   encoding (an upset; the FSM cannot reach one) issues no SRAM command
-  and returns to `IDLE` on the next edge.
+  and returns to `IDLE` on the next edge. An address phase sampled in
+  that cycle is acknowledged (`hreadyout_o` is always high) and lost.
 - **Write buffers** — `sram_wr_addr_buf` and `sram_wr_en_buf` capture the
   word address and byte strobes of every write address phase (the data
   arrives a cycle later; they drive `sram_addr_o` and `sram_wen_o` during
@@ -222,13 +223,18 @@ protocol requires during reset.
   `hready_i` high) and in every cycle a data phase or a paused write is
   in progress (`state != IDLE`); it stays low during transfers to other
   subordinates, IDLE and BUSY beats, and address phases stalled by
-  `hready_i`. When the clock is gated every flop holds its reset value,
-  so the enable then depends on the bus inputs alone. `sram_cen_o = 0`
+  `hready_i`. When the clock is gated `state` is `IDLE` and the two
+  read-data gates are `0` (the write buffers `sram_wr_addr_buf`,
+  `sram_wr_en_buf` and `hwdata_pause` keep their last captured value,
+  which nothing uses in `IDLE`), so the enable then depends on the bus
+  inputs alone. `sram_cen_o = 0`
   implies `aph_valid` or `state != IDLE`, so the macro on `sram_clk_o`
   always receives the edge that latches its command, whether `hclk_i` is
   the gated or the free-running clock; the bench runs the macro on the
-  gated clock. `hready_i → hclk_en_o` is a full-cycle path into the latch
-  ICG, budgeted at 75 % of the clock period.
+  gated clock. `hclk_en_o` carries a 75 % output delay (it is due 25 % of
+  the period after the edge, the rest being left to the ICG), and
+  `hready_i` a 20 % input delay: the `hready_i → hclk_en_o` feed-through
+  inside the IP is budgeted 5 % of the clock period.
 
 - **SRAM macro contract** — a single synchronous port with no wait state
   or ready handshake, never asked to read and write in one cycle. The
@@ -244,8 +250,8 @@ protocol requires during reset.
   (2) A word written at edge *k* must read back new at edge *k+1*:
   back-to-back writes followed by a read, and every restore followed by
   a read of the restored word, rely on it, since forwarding covers only
-  the paused word. (3) `sram_dout_i` is looked at only in the cycle after
-  a read edge and need not hold otherwise — no hold register is needed,
+  the paused word. (3) The controller reads `sram_dout_i` only in the cycle
+  after a read edge, so the data need not hold otherwise — no hold register is needed,
   and an X on Q after a write cycle is masked. While `sram_cen_o` is high
   `sram_addr_o` and `sram_din_o` are zero and `sram_wen_o` is `4'b1111`.
   The boundary budgets are in `synthesis/synopsys/constraints.tcl`:
@@ -316,9 +322,10 @@ protocol requires during reset.
 
 ### Lint waivers
 
-Same `_unused` postfix convention as the rest of the aRVern IP family —
-unused inputs, or the unused bits of an input, are tied to sink wires
-whose names end in `_unused`, allowing a single tool-agnostic waiver rule.
+The IP follows the `_unused` suffix convention of the rest of the aRVern
+IP family: unused inputs, or the unused bits of an input, are tied to sink
+wires whose names end in `_unused`, so a single tool-agnostic rule waives
+them.
 Signals tied off in this IP: `htrans0_unused`, `hsize2_unused`. See
 [`arv_custom_csr.md`](../../arv_custom_csr/doc/arv_custom_csr.md#lint-waivers)
 for the per-tool waiver recipes.
@@ -332,6 +339,28 @@ cycle N, the data phase (DPH) on cycle N+1. In the single-transfer and
 read-after-write waveforms reads are yellow, writes orange and the
 `READ_PENDING_WRITE` state blue; in the pipelined-reads waveform
 alternating colours link each address phase to its data phase.
+
+<details>
+<summary>New to AHB-Lite memories? Two phases, four byte lanes, one port</summary>
+
+Every AHB transfer takes two cycles that overlap with the next transfer: an address
+phase that says where, how wide and which direction, then a data phase that carries
+the data. The 32-bit data bus is four byte lanes: a byte store at address A uses lane
+A[1:0], a half-word the low or the high pair of lanes, a word all four. The manager
+puts the data on its lanes; the SRAM macro writes only the lanes whose write enable is
+active, so the other bytes of the word are untouched. The macro has a single port, and
+a write's data arrives one cycle after its address, so a read issued right behind a
+write wants the port in the same cycle as the write data. This controller serves the
+read first and parks the write in a one-word pause buffer until the port is free.
+
+</details>
+
+![Animation of the SRAM controller cycle by cycle: a write paused by a read and restored, a read of the paused word merged from the pause buffer, and byte, half-word and word stores on their byte lanes](anim/sram_cycles.gif "interactive:sram-cycles")
+
+*On the [documentation website](https://arvern-silicon.com/docs/ips/ahb_sram_controller/) this figure is interactive: pick an example
+or edit up to six address phases (a read, or a byte, half-word or word write at any
+address) and step through the cycles to see the byte lanes, the SRAM port, the pause
+buffer and the merged read data.*
 
 ### Single read
 
@@ -366,9 +395,9 @@ completes.
 
 ![Pipelined back-to-back reads](img/pipelined_reads.svg)
 
-### Read after write (RPW)
+### Read after write (`READ_PENDING_WRITE`)
 
-The reason the FSM has a fourth state. In cycle 2 the manager starts a
+This case is the reason the FSM has a fourth state. In cycle 2 the manager starts a
 **write** to `0x10`; in cycle 3 it starts a **read** to `0x14`. The
 write's DPH (`hwdata_i = 0xDEADBEEF` in cycle 3) and the read's APH
 coincide, and there is only one SRAM port.
@@ -493,12 +522,12 @@ when `error == 0`.
 
 ### Builds
 
-`run_all` runs every test in four builds: the RTL defaults (bench
-`MEM_SIZE = 2048`, asynchronous reset), synchronous reset
+`run_all` runs every test in four builds: the bench default (`MEM_SIZE = 2048`,
+asynchronous reset), synchronous reset
 (`-D ASYNC_RST_EN=0`, logs `<test>-sync.log`), a large SRAM
 (`-D MEM_SIZE=65536`, `<test>-mem64k.log`) and the minimum SRAM
-(`-D MEM_SIZE=8`, `<test>-mem8.log`), which runs only the tests that stay
-inside words 0 and 1. A single test takes the same defines through
+(`-D MEM_SIZE=8`, `<test>-mem8.log`), which runs only the tests whose
+checks hold on a two-word array. A single test takes the same defines through
 `SIM_EXTRA_DEFINES`, e.g. `SIM_EXTRA_DEFINES="-D MEM_SIZE=8" ../bin/runsim
 busy_seq`. The test lists are the `TESTS` and `SMALL_TESTS` variables of
 `run_all`; a new test is added there. The same parameter sets form the
@@ -513,7 +542,7 @@ configuration goes in both.
 | `simple_rdwr`        | Isolated byte/half-word/word writes and reads at every lane offset; one-cycle latency, lane generation, read-back of the written data. | default, sync, mem64k |
 | `pipelined_rdwr`     | Back-to-back writes and reads at every size, read→write and write→read sequences; one word per cycle; the FSM held in `READ` / `WRITE` across pipelined transfers. | default, sync, mem64k |
 | `pipelined_advanced` | Paused writes with reads queued behind them; reads of the paused word narrower and wider than the write, served from the merged buffer. | default, sync, mem64k |
-| `rpw_sequences`      | Orderings around a paused write: the restore coinciding with the next write's address phase (`W(A);R(B);W(A,half);R(A)`), a re-pause right after a restore (`W(A);R(B);R(C);W(D);R(D)`), back-to-back writes after a pause (`W(A);R(B);W(C);W(E)`), byte-by-byte reads of the paused word. | all four |
+| `rpw_sequences`      | Orderings around a paused write: the restore coinciding with the next write's address phase (`W(A);R(B);W(A,half);R(A)`), a re-pause right after a restore (`W(A);R(B);R(C);W(D);R(D)`), back-to-back writes after a pause (`W(A);R(B);W(C);W(E)`), byte-by-byte reads of the paused word. | all four (at `MEM_SIZE = 8` the accesses to words 2 and 3 fall outside the window and act as foreign transfers) |
 | `foreign_aph`        | A transfer to another subordinate during the write data phase (the write commits) and in the cycle after a paused write (the restore); the paused word reaches the SRAM. | all four |
 | `hready_stall`       | A foreign bus stall (`tb_hready_stall`) during an address phase: not taken, no SRAM command, clock enable low; a withdrawn write reaches nothing; a held write then a held read are taken exactly once when the stall ends. | all four |
 | `busy_seq`           | A NONSEQ+SEQ write burst and a read burst with a BUSY beat carrying a write address: SEQ beats are transfers, BUSY is not. | all four |
@@ -586,9 +615,9 @@ one `./run_syn` stops and prints the list it found.
 The configurations are `default` (RTL defaults), `sync_rst`
 (`ASYNC_RST_EN = 0`: the synchronous-reset branch of `arv_ipdff` and the
 matching DFT reset declaration), `mem8` (`MEM_SIZE = 8`, a one-bit word
-address) and `mem64k` (`MEM_SIZE = 65536`). A `-rtl_config` build also
-snapshots its reports to `results_sweep/<label>/`; `-rtl_sweep` builds
-every entry and writes `results_sweep/sweep_summary.log`, one line per
+address) and `mem64k` (`MEM_SIZE = 65536`). `-rtl_sweep` builds every
+entry, copies each build's `report.*` to `results_sweep/<label>/` and
+writes `results_sweep/sweep_summary.log`, one line per
 configuration with its timing violations, unconstrained endpoints and DFT
 DRC violations — a build is `PASS` only when all three are zero.
 
@@ -631,6 +660,6 @@ Outputs land in `synthesis/synopsys/results/`:
 
 ---
 
-## License
+## Licence
 
 BSD 3-Clause — see [`LICENSE`](../../LICENSE) at the repo root.

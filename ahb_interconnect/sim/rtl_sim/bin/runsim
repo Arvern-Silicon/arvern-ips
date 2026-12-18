@@ -51,6 +51,11 @@ while [[ $# -gt 0 ]]; do
             export SIM_EXTRA_DEFINES
             breg_arg="-fused_b_reg "
             ;;
+        -one_nx)
+            SIM_EXTRA_DEFINES="${SIM_EXTRA_DEFINES:-} -D FUSED_ONE_NX"
+            export SIM_EXTRA_DEFINES
+            breg_arg="${breg_arg:-}-one_nx "
+            ;;
         *)
             testname="$key"
             ;;

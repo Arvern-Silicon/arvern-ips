@@ -181,7 +181,7 @@ wire              [3:0] step;                           // enumeration step (1-8
 wire              [2:0] cst;                            // control stage
 wire              [1:0] tph;                            // transaction phase
 wire              [1:0] tk;                             // transaction kind
-wire              [2:0] tpend;                          // result pending behind the ACK
+wire                    tdup;                           // the DATA behind the pending ACK is a duplicate
 wire              [3:0] tlen;                           // received data length
 wire              [1:0] errc;                           // consecutive transaction errors
 wire              [1:0] attempt;
@@ -220,7 +220,7 @@ wire                    pstop;                          // the parser has what i
 wire              [3:0] perr;                           // parser verdict (0 none)
 wire              [7:0] cfgval;
 wire              [3:0] err;
-wire              [3:0] estep;
+wire              [2:0] estep;                          // failure step (1-6)
 wire                    xbusy;
 wire                    xpkt;
 wire              [2:0] xres;
@@ -251,7 +251,7 @@ reg               [3:0] step_nxt;
 reg               [2:0] cst_nxt;
 reg               [1:0] tph_nxt;
 reg               [1:0] tk_nxt;
-reg               [2:0] tpend_nxt;
+reg                     tdup_nxt;
 reg               [3:0] tlen_nxt;
 reg               [1:0] errc_nxt;
 reg               [1:0] attempt_nxt;
@@ -286,7 +286,7 @@ reg                     pstop_nxt;
 reg               [3:0] perr_nxt;
 reg               [7:0] cfgval_nxt;
 reg               [3:0] err_nxt;
-reg               [3:0] estep_nxt;
+reg               [2:0] estep_nxt;
 reg                     xbusy_nxt;
 reg                     xpkt_nxt;
 reg               [2:0] xres_nxt;
@@ -393,7 +393,7 @@ always @(*) begin
     cst_nxt      = cst;
     tph_nxt      = tph;
     tk_nxt       = tk;
-    tpend_nxt    = tpend;
+    tdup_nxt     = tdup;
     tlen_nxt     = tlen;
     errc_nxt     = errc;
     attempt_nxt  = attempt;
@@ -483,8 +483,13 @@ always @(*) begin
             ev_other = 1'b1;
             errc_nxt = errc + 2'd1;
             if (errc == 2'd2) begin
-                fail     = 1'b1;
-                fail_err = E_OTHER;
+                if ((pst == P_ENUM) & ((step == 4'd7) | (step == 4'd8))) begin
+                    c_done = 1'b1;                      // ends an optional step like a transaction error
+                    c_res  = X_ERR;
+                end else begin
+                    fail     = 1'b1;
+                    fail_err = E_OTHER;
+                end
             end
         end
     end
@@ -510,7 +515,7 @@ always @(*) begin
                 end else if ((sie_rx_pid_i == PID_D0) | (sie_rx_pid_i == PID_D1)) begin
                     tph_nxt   = T_ACK;
                     start_nxt = 1'b1;
-                    tpend_nxt = ((sie_rx_pid_i == PID_D1) == exp_tog) ? TR_OK : TR_DUP;
+                    tdup_nxt  = ((sie_rx_pid_i == PID_D1) != exp_tog);
                 end else begin
                     tdone = 1'b1;
                     tres  = TR_ERR;
@@ -534,7 +539,7 @@ always @(*) begin
         end
         T_ACK: begin
             tdone = 1'b1;
-            tres  = tpend;
+            tres  = tdup ? TR_DUP : TR_OK;
         end
         default: ;
         endcase
@@ -659,9 +664,14 @@ always @(*) begin
             if ((tres == TR_OK) & (tlen == 4'd0)) begin
                 c_done = 1'b1;
             end else if ((tres == TR_OK) | (tres == TR_DUP)) begin
-                errc_nxt = errc + 2'd1;                 // DATA0 or not empty: a transaction error
-                nxtf_nxt = 1'b1;
-                ev_other = 1'b1;
+                ev_other = 1'b1;                        // DATA0 or not empty: a transaction error
+                if (errc == 2'd2) begin                 // the third one fails the transfer
+                    c_done = 1'b1;
+                    c_res  = X_ERR;
+                end else begin
+                    errc_nxt = errc + 2'd1;
+                    nxtf_nxt = 1'b1;
+                end
             end
         end else if ((tph == T_IDLE) & slot) begin
             ctog_nxt    = 1'b1;
@@ -721,20 +731,20 @@ always @(*) begin
                         if (prel == 4'd3) ptot_nxt   = (pbyte != 8'd0) ? 8'hFF : ptot;
                         if (prel == 4'd5) cfgval_nxt = pbyte;
                     end
-                    2'd2: if (~found) begin             // interface
+                    2'd2: begin                         // interface
                         if (prel == 4'd2) dev_if_nxt[7:0]   = pbyte;
                         if (prel == 4'd3) alt0_nxt          = (pbyte == 8'd0);
                         if (prel == 4'd5) cand_nxt          = alt0 & (pbyte == 8'h03);
                         if (prel == 4'd6) dev_if_nxt[15:8]  = pbyte;
                         if (prel == 4'd7) dev_if_nxt[23:16] = pbyte;
                     end
-                    2'd3: if (cand & ~found) begin      // endpoint of a qualifying interface
+                    2'd3: if (cand) begin               // endpoint of a qualifying interface
                         if (prel == 4'd2) begin
                             dev_ep_nxt = pbyte[3:0];
                             ep_in_nxt  = pbyte[7];
                         end
                         if (prel == 4'd3) ep_int_nxt  = (pbyte[1:0] == 2'b11);
-                        if (prel == 4'd4) dev_mps_nxt = pbyte[6:0];
+                        if (prel == 4'd4) dev_mps_nxt = pbyte[7] ? 7'h7F : pbyte[6:0];
                         if (prel == 4'd5) begin
                             if (pbyte[2:0] != 3'd0) dev_mps_nxt = 7'h7F;
                         end
@@ -753,10 +763,9 @@ always @(*) begin
                     default: ;
                     endcase
                 end
-                if ((poff != 8'd0) & ((poff + 8'd1) == ptot) & (pnext_nxt != {1'b0, ptot})) begin
+                if ((poff != 8'd0) & ((poff + 8'd1) == ptot)) begin
                     pstop_nxt = 1'b1;
-                end else if (((poff + 8'd1) == ptot) & (poff != 8'd0)) begin
-                    pstop_nxt = 1'b1;
+                    if (pnext_nxt != {1'b0, ptot}) perr_nxt = E_MALF;   // the descriptor runs past wTotalLength
                 end
             end
             endcase
@@ -782,8 +791,9 @@ always @(*) begin
         tecls    = E_PROG;
     end
     if (c_done) begin
-        cst_nxt = C_IDLE;
-        tph_nxt = (c_res == X_OK) ? tph_nxt : T_IDLE;
+        cst_nxt  = C_IDLE;
+        tph_nxt  = (c_res == X_OK) ? tph_nxt : T_IDLE;
+        errc_nxt = 2'd0;
     end
 
     //-------------------------------------------------------------------------
@@ -1010,13 +1020,13 @@ always @(*) begin
         attempt_nxt = (attempt == 2'd2) ? attempt : (attempt + 2'd1);
         pst_nxt     = (attempt == 2'd2) ? P_FAIL : P_BACK;
         err_nxt     = fail_err;
-        estep_nxt   = (pst == P_ENUM) ? step : 4'd0;
+        estep_nxt   = (pst == P_ENUM) ? step[2:0] : 3'd0;
         mcnt_nxt    = 9'd0;
     end
     if (unsup) begin
         pst_nxt   = P_UNSUP;
         err_nxt   = fail_err;
-        estep_nxt = step;
+        estep_nxt = step[2:0];
     end
 
     // Disconnect, restart, disable
@@ -1030,12 +1040,12 @@ always @(*) begin
         step_nxt    = 4'd1;
         mcnt_nxt    = 9'd0;
         err_nxt     = 4'd0;
-        estep_nxt   = 4'd0;
+        estep_nxt   = 3'd0;
     end
     if (~en_i) begin
         pst_nxt      = P_OFF;
         err_nxt      = 4'd0;
-        estep_nxt    = 4'd0;
+        estep_nxt    = 3'd0;
         dev_id_nxt   = 32'd0;
         dev_if_nxt   = 24'd0;
         dev_boot_nxt = 1'b0;
@@ -1070,7 +1080,7 @@ always @(*) begin
     end
     if (pst_nxt == P_RUN) begin
         err_nxt   = (pst != P_RUN) ? 4'd0 : err_nxt;
-        estep_nxt = (pst != P_RUN) ? 4'd0 : estep_nxt;
+        estep_nxt = (pst != P_RUN) ? 3'd0 : estep_nxt;
     end
 
     // Software commands that cannot start a transfer
@@ -1100,7 +1110,7 @@ arv_ipdff #(.WIDTH(4),  .ARST_EN(ARST_EN)) u_step    (.clk_i(clk_i), .rst_n_i(rs
 arv_ipdff #(.WIDTH(3),  .ARST_EN(ARST_EN)) u_cst     (.clk_i(clk_i), .rst_n_i(rst_n_i), .en_i(1'b1), .d_i(cst_nxt),     .q_o(cst));
 arv_ipdff #(.WIDTH(2),  .ARST_EN(ARST_EN)) u_tph     (.clk_i(clk_i), .rst_n_i(rst_n_i), .en_i(1'b1), .d_i(tph_nxt),     .q_o(tph));
 arv_ipdff #(.WIDTH(2),  .ARST_EN(ARST_EN)) u_tk      (.clk_i(clk_i), .rst_n_i(rst_n_i), .en_i(1'b1), .d_i(tk_nxt),      .q_o(tk));
-arv_ipdff #(.WIDTH(3),  .ARST_EN(ARST_EN)) u_tpend   (.clk_i(clk_i), .rst_n_i(rst_n_i), .en_i(1'b1), .d_i(tpend_nxt),   .q_o(tpend));
+arv_ipdff #(.WIDTH(1),  .ARST_EN(ARST_EN)) u_tdup    (.clk_i(clk_i), .rst_n_i(rst_n_i), .en_i(1'b1), .d_i(tdup_nxt),    .q_o(tdup));
 arv_ipdff #(.WIDTH(4),  .ARST_EN(ARST_EN)) u_tlen    (.clk_i(clk_i), .rst_n_i(rst_n_i), .en_i(1'b1), .d_i(tlen_nxt),    .q_o(tlen));
 arv_ipdff #(.WIDTH(2),  .ARST_EN(ARST_EN)) u_errc    (.clk_i(clk_i), .rst_n_i(rst_n_i), .en_i(1'b1), .d_i(errc_nxt),    .q_o(errc));
 arv_ipdff #(.WIDTH(2),  .ARST_EN(ARST_EN)) u_attempt (.clk_i(clk_i), .rst_n_i(rst_n_i), .en_i(1'b1), .d_i(attempt_nxt), .q_o(attempt));
@@ -1132,7 +1142,7 @@ arv_ipdff #(.WIDTH(6),  .ARST_EN(ARST_EN)) u_pflags  (.clk_i(clk_i), .rst_n_i(rs
     .q_o({cand,     alt0,     found,     ep_in,     ep_int,     pstop}));
 arv_ipdff #(.WIDTH(4),  .ARST_EN(ARST_EN)) u_perr    (.clk_i(clk_i), .rst_n_i(rst_n_i), .en_i(1'b1), .d_i(perr_nxt),    .q_o(perr));
 arv_ipdff #(.WIDTH(8),  .ARST_EN(ARST_EN)) u_cfgval  (.clk_i(clk_i), .rst_n_i(rst_n_i), .en_i(1'b1), .d_i(cfgval_nxt),  .q_o(cfgval));
-arv_ipdff #(.WIDTH(8),  .ARST_EN(ARST_EN)) u_err     (.clk_i(clk_i), .rst_n_i(rst_n_i), .en_i(1'b1),
+arv_ipdff #(.WIDTH(7),  .ARST_EN(ARST_EN)) u_err     (.clk_i(clk_i), .rst_n_i(rst_n_i), .en_i(1'b1),
                                                       .d_i({err_nxt, estep_nxt}), .q_o({err, estep}));
 
 arv_ipdff #(.WIDTH(32), .ARST_EN(ARST_EN)) u_dev_id  (.clk_i(clk_i), .rst_n_i(rst_n_i), .en_i(1'b1), .d_i(dev_id_nxt),  .q_o(dev_id));
@@ -1158,12 +1168,12 @@ assign run_o        = (pst == P_RUN);
 assign state_o      = pst;
 assign fs_dev_o     = (pst == P_FS);
 assign err_o        = err;
-assign step_o       = estep;
+assign step_o       = {1'b0, estep};
 assign attempt_o    = attempt;
 assign xbusy_o      = XF & xbusy;
 assign xpkt_o       = XF & xpkt;
-assign xres_o       = XF ? xres : 3'd0;
-assign xlen_in_o    = XF ? tlen : 4'd0;
+assign xres_o       = xres;
+assign xlen_in_o    = {4{XF}} & tlen;
 assign dev_id_o     = dev_id;
 assign dev_if_o     = {dev_boot, dev_if};
 assign dev_ep_o     = {dev_mps0, dev_int, dev_mps, dev_ep};

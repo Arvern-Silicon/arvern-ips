@@ -25,7 +25,7 @@ changes in a direction its interrupt modes report. Access is gated by privilege 
 with an `MDELEG` register, as in
 [`apb_periph_example`](../../apb_periph_example/doc/apb_periph_example.md).
 
-The bus port is APB4, for a place behind
+The bus port is APB4: the block sits behind
 [`ahb_apb_bridge`](../../ahb_apb_bridge/doc/ahb_apb_bridge.md) with the other slow
 peripherals.
 
@@ -87,8 +87,8 @@ conditional; tie the inputs of absent or unused functions to 0. `gpio_o`, `gpio_
 `gpio_ie_o` are register outputs for a pin under software control; `gpio_o` and
 `gpio_oe_o` pass the selected `alt<k>_o_i` / `alt<k>_oe_i` bit through one AND-OR mux for
 a pin handed to an alternate function. `irq_o` and `irq_any_o` are AND-OR functions of
-registers: stable levels for a consumer clocked by the free-running clock `pclk_aon_i`
-is, such as a PLIC gateway (`ahb_plic` requires its sources on that clock, never on its
+registers: stable levels for a consumer clocked by the free-running clock `pclk_aon_i`,
+such as a PLIC gateway (`ahb_plic` requires its sources on that clock, never on its
 own gated `hclk_i`), but not glitch-free for an asynchronous one. `gpio_wake_o` is
 combinational from `gpio_i`; it is not an APB `PWAKEUP` and is never sampled by a clock
 (see *Wake*).
@@ -140,7 +140,7 @@ whole: code that changes them from two contexts serialises the read-modify-write
 
 **Open-drain pins** use `OE`, not a dedicated mode: keep `OUTPUT[n]` at 0, then
 `OE_SET` pulls the line low and `OE_CLR` releases it to the external pull-up. With
-`IN_EN[n]` set, `INPUT[n]` reads the line itself, as an I2C or 1-Wire master needs for
+`IN_EN[n]` set, `INPUT[n]` reads the line itself, as an I2C controller or a 1-Wire master needs for
 clock stretching and arbitration.
 
 **`CFG`** holds build parameters that software cannot otherwise see:
@@ -204,6 +204,22 @@ one pin does not disturb the others. Clearing `IN_EN[n]` stops the pin at once.
 ---
 
 ## Interrupts
+
+<details>
+<summary>New to GPIO interrupts? Edges, levels and a synchroniser</summary>
+
+A pin driven from outside the chip can change at any instant, with no relation to the
+clock. Sampling it directly could catch it mid-transition, so the input first crosses a
+synchroniser, two flip-flops in a row, and reaches software a few clock edges after it
+changes. An interrupt can then watch for a change (an *edge*: the pin went from 0 to 1, or
+from 1 to 0), which is remembered until software clears it, or for a state (a *level*: the
+pin is high, or low), which lasts only as long as the pin stays there.
+
+</details>
+
+![Animation of one GPIO pin, cycle by cycle: the pin crosses the synchroniser into INPUT, a rising edge latches IRQ_PEND until a write of 1 clears it, a level, the IN_EN flush, a driven pin read back and the wake request](anim/gpio_pin.gif "interactive:gpio-pin")
+
+*On the [documentation website](https://arvern-silicon.com/docs/ips/apb_gpio/) this figure is interactive: pick a scenario, set the mode bits, `IRQ_EN`, `OE` or `SYNC_EN`, and click the pin, `IN_EN` and write rows to see on which edge each register follows.*
 
 For each pin the IP builds two kinds of condition from the input register:
 
@@ -271,18 +287,18 @@ and `alt<k>_oe_i` = "pull low"; a slot that only feeds a peripheral input drives
 bits read 0, so it is 0 with `ALT_NR=1`). While `ALT_EN[n]=0` the pin is under software
 control (`OUTPUT`, `OE`). While `ALT_EN[n]=1` and its function number `k` is below
 `ALT_NR`, `gpio_o[n]` and `gpio_oe_o[n]` follow `alt<k>_o_i[n]` and `alt<k>_oe_i[n]`; a
-function number of `ALT_NR` or more (only possible with `ALT_NR=3`, value 3: with fewer
-functions the missing select bits read 0) selects nothing and the pin is not
-driven (`gpio_oe_o[n]=0`, `gpio_o[n]=0`). `alt<k>_act_o[n]` is 1 while function `k`
+function number of `ALT_NR` or more selects nothing and the pin is not driven
+(`gpio_oe_o[n]=0`, `gpio_o[n]=0`). Only `ALT_NR=3` can produce one, the value 3: with
+fewer functions the missing select bits read 0. `alt<k>_act_o[n]` is 1 while function `k`
 owns pin `n`.
 
-**Switching.** Set the function number while `ALT_EN` is 0 for those pins, then hand them
+**Switching.** At reset every pin is under software control. Set the function number while `ALT_EN` is 0 for those pins, then hand them
 over with one write to `ALT_EN`: the pins go straight from `OUTPUT`/`OE` to the chosen
 function. A write to `ALT_EN`, `ALT_SEL0` or `ALT_SEL1` takes effect at the end of its ACCESS
 cycle: `gpio_o`, `gpio_oe_o` and `alt<k>_act_o` change on that clock edge. Changing
 `ALT_SEL0`/`ALT_SEL1` while `ALT_EN` is 1 therefore switches at once and, since the
 two registers are written separately, may select another function for the cycles in
-between. At reset every pin is under software control. Switching a pin from one function
+between. Switching a pin from one function
 to another therefore clears its `ALT_EN` bit first, so for a few cycles it is driven by
 `OUTPUT` and `OE` (the driver does this).
 
@@ -315,10 +331,10 @@ them as the same clock.
 | `pclk_aon_i` | The free-running oscillator output, upstream of every ICG: the hart's, the bridge's and this IP's bus gate | Only when the SoC stops the oscillator for deep sleep | The input register keeps the last sample, which is the wake reference |
 | `pclk_i` | `pclk_aon_i` through the SoC's ICG, driven by `pclk_en_o` | Whenever the completer is not selected, and with `pclk_aon_i` | The registers hold their values |
 
-`pclk_aon_i` must not be taken after any other gate. `irq_o` feeds the PLIC, which
-requires its sources on the free-running clock, and in a bridge topology where `pclk_i`
-is the bridge's `hclk_i`, "before the bus gate" could otherwise name a clock that is
-itself gated.
+`pclk_aon_i` must not be taken after any other gate: `irq_o` feeds the PLIC, which
+requires its sources on the free-running clock. In a bridge topology where `pclk_i` is
+the bridge's `hclk_i`, "before the bus gate" could otherwise name a clock that is itself
+gated.
 
 - **`pclk_aon_i`** clocks the input stage, the edge detector, the pending latch and
   `irq_o`. Internally it passes through a clock gate (`arv_cgate`) that is open while any
@@ -459,7 +475,7 @@ is a draw.io file embedded in its SVG.
 ## Access protection
 
 Neither `ahb_apb_bridge` nor the fabric filters privilege: the IP does, with the
-`MDELEG` register at `0x60`, the model and layout of
+`MDELEG` register at `0x60`, which follows the model and layout of
 [`apb_periph_example`](../../apb_periph_example/doc/apb_periph_example.md#mdeleg-register-layout).
 
 ```
@@ -523,7 +539,7 @@ cycle, and `gpio_ie_o` equal to `IN_EN`.
 cd sim/rtl_sim/run
 ./run <test> [-config <label>]   # one test
 ./run_all                        # the regression configurations
-./run_all -sweep                 # every test on every configuration (bin/sim_configs.py)
+./run_all -sweep                 # every configuration with its own test list (bin/sim_configs.py)
 ./run_all -cov                   # Verilator line / branch / toggle coverage
 ./run_lint -sweep                # Verilator lint on every parameter set (bin/rtl_configs.py)
 ```
@@ -535,7 +551,7 @@ access dropped silently, Supervisor- and User-mode accesses admitted, a W1C coll
 with a new edge, the `IN_EN` flush, a wake request with the oscillator stopped, a pin
 change the wake ignores for its direction, an `OE` / `IRQ_EN` alias write, a reset during
 a transfer, among others. Coverage is 100 % of lines, branches and toggles; the waived points
-(`pready_o`, and the hold branch of the flops, which all load every cycle) are argued in
+(`pready_o` and the constant bits of `MDELEG`) are argued in
 `sim/rtl_sim/run/waivers_cov.md`.
 
 ---
@@ -546,5 +562,5 @@ The Design Compiler flow lives under `synthesis/synopsys/` (`./run_syn`, `-rtl_c
 `-rtl_sweep`, `./run_check_reset_style`), with the family's `LIB_FLAVOR` mechanism:
 create `libraries/setup_lib_default.tcl` from `setup_lib_example.tcl` first. With
 `INP_CGATE_EN=1` the input-path gate is the behavioural `arv_cgate`, whose latch DFT reports
-as not scannable; a technology ICG cell in its place removes that report.
+as non-scannable; a technology ICG cell in its place removes that report.
 

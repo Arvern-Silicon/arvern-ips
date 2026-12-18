@@ -8,7 +8,7 @@
 accesses to the read-write and read-only banks, and the `MDELEG` privilege gates. It is
 also the worked example of a driver for a new aRVern peripheral.*
 
-The hardware is described in [doc/apb_periph_example.md](../doc/apb_periph_example.md).
+The hardware is described in [doc/apb_periph_example.md](https://arvern-silicon.com/docs/ips/apb_periph_example/).
 
 ---
 
@@ -78,8 +78,8 @@ void apb_periph_setup(void)                                  /* Machine mode */
   reset), so the configuration is the base address alone and `apb_periph_init()` touches
   no register.
 - **Status codes.** `apb_periph_init()` and `apb_periph_set_access()` return `apb_periph_status_t`:
-  `APB_PERIPH_OK`, or `APB_PERIPH_ERR_PARAM` for a null pointer, a misaligned base or the
-  reserved privilege code `2`. Accessors return their value directly.
+  `APB_PERIPH_OK`, or `APB_PERIPH_ERR_PARAM` for a null pointer, a zero or misaligned base,
+  or a privilege code that is not U, S or M (the reserved `2` included). Accessors return their value directly.
 - **Privilege.** With the default `MDELEG_RST`, only Machine mode may access the window
   after reset (`APB_PERIPH_MDELEG_RESET`); a build may reset it open. `MDELEG`
   (`apb_periph_set_access`, `apb_periph_get_access`) is Machine mode only whatever the gates
@@ -112,7 +112,7 @@ void apb_periph_setup(void)                                  /* Machine mode */
 | Privilege gates | `apb_periph_set_access`, `apb_periph_get_access` |
 
 `apb_periph_example.h` documents each function; the
-[IP document](../doc/apb_periph_example.md#register-map) has the register map and the
+[IP document](https://arvern-silicon.com/docs/ips/apb_periph_example/#register-map) has the register map and the
 access outcomes.
 
 ---
@@ -131,7 +131,8 @@ register accesses go through a pointer to this structure: the compiler then emit
 plain load or store at a constant offset.
 
 **Field macros.** Every field gets a `<PREFIX>_<REG>_<FIELD>_Pos` and `_Msk` (CMSIS
-naming), built with the `<PREFIX>_FIELD(pos, width)` helper, plus the reset value and
+naming), built with the `<PREFIX>_FIELD(pos, width)` helper for multi-bit fields (a single bit
+is `1u << pos`), plus the reset value and
 any encoding constants. The driver composes values from these and never writes a bare
 bit number.
 
@@ -160,4 +161,4 @@ The `_Static_assert`s of `apb_periph_example_regs.h` check the register offsets 
 compile time, and the library builds warning-free with `-Wall -Wextra -Werror` for
 `rv32ec_zicsr`/`ilp32e` and `rv32imac_zicsr`/`ilp32`. The register behaviour it relies
 on is the one the IP's test suite checks (see the
-[IP document](../doc/apb_periph_example.md#verification)).
+[IP document](https://arvern-silicon.com/docs/ips/apb_periph_example/#verification)).

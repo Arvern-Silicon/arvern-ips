@@ -67,8 +67,9 @@
 //     respond, as if it had not received the packet (nothing is accepted).
 //     A corrupted handshake (F_CRC / F_PID / F_STUFF on an ACK) models a lost
 //     ACK: the OUT/SETUP data is accepted and the host's retransmission is
-//     then ACKed and discarded (8.6.3). NAK / STALL / HOLD on a SETUP or OUT
-//     mean the data was not accepted.
+//     then ACKed and discarded (8.6.3). NAK / STALL / HOLD / WRONG_PID on a
+//     SETUP or OUT mean the data was not accepted. F_WRONG_PID answers with a
+//     well-formed PID of the wrong kind (an ACK to an IN, a DATA0 to an OUT).
 //   - Full-speed profile: D+ pull-up, the device never drives and never
 //     decodes; any host drive is counted by FS_DRIVE.
 //
@@ -190,7 +191,7 @@ localparam R_DEV = 0, R_CFG = 1, R_REP0 = 2, R_REP1 = 3, R_STR0 = 4, R_STR1 = 5,
 // Faults
 localparam F_NONE = 0, F_NAK = 1, F_STALL = 2, F_SILENT = 3, F_CRC = 4, F_STUFF = 5, F_PID = 6,
            F_TOGGLE = 7, F_OVERLONG = 8, F_BABBLE = 9, F_HOLD_J = 10, F_HOLD_K = 11,
-           F_DETACH = 12, F_LATE = 13;
+           F_DETACH = 12, F_LATE = 13, F_WRONG_PID = 14, F_LONG_SYNC = 15;
 localparam T_ANY = -1, T_SETUP = 0, T_IN = 1, T_OUT = 2;          // fault token match
 localparam ST_SETUP = 0, ST_DATA = 1, ST_STATUS = 2;               // fault stage match
 localparam NFR = 16;                                               // fault rules
@@ -423,6 +424,7 @@ reg  [7:0] txb [0:31];
 reg        tx_crc_err, tx_stuff_err, tx_pid_err;
 reg        tx_babble;                       // keep toggling for tx_hold_ns, then EOP
 reg        tx_hold;                         // sync, then hold J or K for tx_hold_ns, no EOP
+integer    tx_sync_n = 7;                   // sync transitions before the closing KK
 reg        tx_hold_k;
 reg        fx_silent, fx_replaced, fx_corrupt, fx_badtgl;
 integer    tx_detach_bit;
@@ -887,6 +889,8 @@ function [8*8-1:0] fault_name;
      F_HOLD_K:   fault_name = "HOLD_K";
      F_DETACH:   fault_name = "DETACH";
      F_LATE:     fault_name = "LATE";
+     F_WRONG_PID: fault_name = "WRONGPID";
+     F_LONG_SYNC: fault_name = "LONGSYNC";
      default:    fault_name = "NONE";
    endcase
 endfunction
@@ -1053,7 +1057,9 @@ endtask
 // kind F_*; tok T_*; ep -1 any; req bRequest (-1 any, EP0 only); dtype wValue[15:8]
 // (-1 any, EP0 only); stage ST_* (-1 any, EP0 only); the rule fires on matching
 // occurrences skip+1 .. skip+count (count -1: forever); arg: F_OVERLONG bytes,
-// F_BABBLE us, F_HOLD_* frames (ms), F_DETACH bit index, F_LATE 1/100 bit
+// F_BABBLE us, F_HOLD_* frames (ms), F_DETACH bit index, F_LATE 1/100 bit,
+// F_WRONG_PID the PID sent instead of the response (a DATA PID: zero-length packet),
+// F_LONG_SYNC the number of KJ transitions before the sync's closing KK (7 normally)
 task inject_fault;
    input integer kind;
    input integer tok;
@@ -1894,6 +1900,7 @@ task tx_reset_desc;
       tx_hold_k     = 1'b0;
       tx_hold_ns    = 0.0;
       tx_detach_bit = -1;
+      tx_sync_n     = 7;
       fz_kind       = F_NONE;
       fz_idx        = -1;
       pick_delay;
@@ -1931,6 +1938,13 @@ task apply_fault;
                     end
         F_DETACH:   begin tx_detach_bit = (fz_arg > 0) ? fz_arg : 12; fx_corrupt = 1'b1; end
         F_LATE:     tx_dly = fz_arg / 100.0;
+        F_WRONG_PID: begin
+                       tx_pid      = fz_arg;
+                       tx_kind     = (fz_arg[1:0] == 2'b11) ? TK_DATA : TK_HS;
+                       tx_nb       = 0;
+                       fx_replaced = 1'b1;
+                    end
+        F_LONG_SYNC: begin tx_sync_n = (fz_arg > 0) ? fz_arg : 20; fx_corrupt = 1'b1; end
         default:    ;
       endcase
       if ((fz_kind != F_NONE) && ctl_active) ctl_trouble = 1'b1;
@@ -2549,7 +2563,7 @@ task tx_send;
       t0 = tx_t_ref + tx_dly * tb;
       if (t0 < $realtime) t0 = $realtime;
       nraw = 0;
-      for (i = 0; i < 7; i = i + 1) begin rawb[nraw] = 1'b0; nraw = nraw + 1; end
+      for (i = 0; i < tx_sync_n; i = i + 1) begin rawb[nraw] = 1'b0; nraw = nraw + 1; end
       rawb[nraw] = 1'b1; nraw = nraw + 1;
       if (!tx_hold)
         begin

@@ -65,6 +65,9 @@ module  ahb_aclint #(
                                                         // asserted asynchronously on wake, before it restarts.
     input  wire                 scan_mode_i,            // 1 = scan/test mode.
 
+// DEBUG
+    input  wire                 dbg_stoptime_i,         // MTIME held while high: the core's dbg_stoptime_o (dcsr.stoptime in Debug Mode). Tie low if unused.
+
 // AHB-LITE SLAVE INTERFACE
     input  wire                 hsel_i,                 // Slave select
     input  wire          [15:0] haddr_i,                // AHB byte address (16-bit window)
@@ -229,6 +232,7 @@ aclint_mtimer #(
     .resetn_lf_i       ( resetn_lf_i              ),
     .hclk_aon_en_i     ( hclk_aon_en_i            ),
     .scan_mode_i       ( scan_mode_i              ),
+    .dbg_stoptime_i    ( dbg_stoptime_i           ),
     .reg_sel_i         ( in_mtimer                ),
     .reg_addr_i        ( mtimer_addr              ),
 

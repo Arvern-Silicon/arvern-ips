@@ -1,0 +1,20 @@
+//----------------------------------------------------------------------------
+//          _    _           Family:    aRVern System IPs
+//         / \__/ \          Module:    filelist
+//        /   /\   \         --------------------------------------------
+//    ===/   /=========      Copyright: (c) 2026, aRVern-dev
+//      /   / RV \   \       Contact:   arvernsilicon@gmail.com
+//     /___/______\___\      GitHub:    https://github.com/Arvern-Silicon
+//
+// SPDX-License-Identifier: BSD-3-Clause
+// Full license text is available in the LICENSE file at the repository root.
+//----------------------------------------------------------------------------
+// File Name          : filelist.f
+// Module Description : RTL source file list for arv_cache.
+//----------------------------------------------------------------------------
+-f ../../../arv_primitives/rtl/verilog/filelist.f
+arv_cache_wbuf.v
+arv_cache_apb.v
+arv_cache_core.v
+arv_icache.v
+arv_dcache.v

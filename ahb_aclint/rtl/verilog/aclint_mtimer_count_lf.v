@@ -47,6 +47,7 @@ module  aclint_mtimer_count_lf #(
     input  wire                    clk_lf_i,            // LF clock, or hclk_aon_i under LF_SYNC_EN
     input  wire                    resetn_lf_i,         // Active-low reset (asynchronous when ARST_EN=1, synchronous otherwise)
     input  wire                    lf_en_i,             // Tick enable: 1'b1 in async mode, the LF pulse in sync mode
+    input  wire                    stop_i,              // Count held while high (debug stop-time); asynchronous level, synchronised here
 
 // MTIMECMP VALUES
     input  wire [64*NUM_HARTS-1:0] mtimecmp_i,          // Per-hart MTIMECMP (flattened)
@@ -79,7 +80,25 @@ assign load_ack_lf_o = mtime_load &  lf_en_i;
 
 
 //=============================================================================
-// 2)  MTIME COUNTER
+// 2)  DEBUG STOP
+//=============================================================================
+// The core's stop-time request (dcsr.stoptime in Debug Mode) is a level from
+// another clock domain, steady for the whole halt: two flops bring it into
+// this one. The count holds from the second edge after it rises; a load still
+// lands while it is held, so a debugger can set MTIME during a halt.
+
+wire stop_lf;
+
+arv_synchronizer #(.W(1), .ARST_EN(ARST_EN)) u_stop_sync (
+    .clk_i    ( clk_lf_i    ),
+    .rst_n_i  ( resetn_lf_i ),
+    .async_i  ( stop_i      ),
+    .sync_o   ( stop_lf     )
+);
+
+
+//=============================================================================
+// 3)  MTIME COUNTER
 //=============================================================================
 // A write REPLACES the count for that edge instead of incrementing (ACLINT 1.0
 // Section 2.2): the tick the load lands on is consumed by the load, so software
@@ -93,11 +112,11 @@ assign load_ack_lf_o = mtime_load &  lf_en_i;
 // advancing the other half by one.
 
 wire [63:0] mtime_lf;
-wire [63:0] mtime_inc = mtime_lf + 64'h1;
+wire [63:0] mtime_step = stop_lf ? mtime_lf : (mtime_lf + 64'h1);
 wire [63:0] mtime_next;
 
-assign mtime_next[31:0]  = mtime_load ? (load_we_i[0] ? load_val_i[31:0]  : mtime_lf[31:0] ) : mtime_inc[31:0] ;
-assign mtime_next[63:32] = mtime_load ? (load_we_i[1] ? load_val_i[63:32] : mtime_lf[63:32]) : mtime_inc[63:32];
+assign mtime_next[31:0]  = mtime_load ? (load_we_i[0] ? load_val_i[31:0]  : mtime_lf[31:0] ) : mtime_step[31:0] ;
+assign mtime_next[63:32] = mtime_load ? (load_we_i[1] ? load_val_i[63:32] : mtime_lf[63:32]) : mtime_step[63:32];
 
 arv_ipdff #(.WIDTH(64), .ARST_EN(ARST_EN)) u_mtime_lf (
               .clk_i(clk_lf_i), .rst_n_i(resetn_lf_i), .en_i(lf_en_i),
@@ -107,7 +126,7 @@ assign mtime_lf_o = mtime_lf;
 
 
 //=============================================================================
-// 3)  PER-HART WAKE COMPARATORS
+// 4)  PER-HART WAKE COMPARATORS
 //=============================================================================
 // Built ONLY under LF_SYNC_EN=0, where they are this block's reason for
 // existing: a comparator clocked by clk_lf_i is what can assert a wake with
@@ -156,7 +175,7 @@ endgenerate
 
 
 //=============================================================================
-// 4)  PARAMETER RANGE CHECK
+// 5)  PARAMETER RANGE CHECK
 //=============================================================================
 // pragma translate_off
 generate

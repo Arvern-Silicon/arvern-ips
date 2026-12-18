@@ -4,18 +4,18 @@
 
 # apb_i2s
 
-*A lightweight serial-audio master (I2S, left- and right-justified, DSP/PCM) with transmit
+*A lightweight serial-audio controller (I2S, left- and right-justified, DSP/PCM) with transmit
 and receive FIFOs, on an APB4 completer port.*
 
-`apb_i2s` plays and records 16-bit audio through a serial audio link of which it is the
-clock master: it generates the master clock (`MCLK`), the bit clock (`BCLK`) and the
-word clock (`LRCK`) from its own APB clock with integer dividers, in any of the common
-serial-audio formats selected by software (*Frame format*), shifts a transmit
-stream out on `i2s_sd_o` and shifts a receive stream in on `i2s_sd_i`. Samples are
+`apb_i2s` plays and records 16-bit audio over a serial audio link, as its clock controller.
+It generates the master clock (`MCLK`), the bit clock (`BCLK`) and the word clock
+(`LRCK`) from its own APB clock with integer dividers, in any of the common serial-audio
+formats, selected by software (*Frame format*). It shifts a transmit stream out on
+`i2s_sd_o` and a receive stream in on `i2s_sd_i`. Samples are
 exchanged with software through two flip-flop FIFOs, as 16-bit stereo pairs or as
 packed 16-bit mono samples, with software-set FIFO thresholds and an interrupt.
 
-It is built for amplifiers, DACs and ADCs that are clock slaves, such as a class-D
+It is built for amplifiers, DACs and ADCs that are clock targets, such as a class-D
 amplifier with an I2S input (no master clock needed) or a codec pair that needs a master
 clock at a fixed multiple of the sample rate. The sample rate is whatever the dividers
 make of the APB clock: exact standard rates come from an APB clock that is a multiple of
@@ -26,9 +26,9 @@ The shift engine (`apb_i2s_core`: clock generator, serialiser, deserialiser) has
 frame-level stream interface of its own, independent of APB and of the FIFOs (*Shift
 engine*). Access is gated by privilege level with an `MDELEG` register, as in
 [`apb_periph_example`](../../apb_periph_example/doc/apb_periph_example.md). The bus port
-is APB4, for a place behind [`ahb_apb_bridge`](../../ahb_apb_bridge/doc/ahb_apb_bridge.md).
+is APB4: the block sits behind [`ahb_apb_bridge`](../../ahb_apb_bridge/doc/ahb_apb_bridge.md).
 
-Out of scope: clock-slave operation (`BCLK` and `LRCK` as inputs), sample widths other
+Out of scope: clock-target operation (`BCLK` and `LRCK` as inputs), sample widths other
 than 16 bits in memory, TDM, DMA and any signal processing.
 
 ---
@@ -138,9 +138,9 @@ The master clock is at most `pclk_i / 2`, so an exact 48 kHz needs `pclk_i` at
 - **`MCLK_EN`** may change at any time; it takes effect at the next `MCLK` toggle
   instant, so no partial `MCLK` pulse is produced.
 - `CLKDIV`, `FORMAT` and `CTRL.LOOPBACK` writes are ignored while `CTRL.EN` or
-  `STATUS.RUNNING` is 1 (the values before the write: a single write that sets `EN` and
-  `LOOPBACK` together is honoured); they read back their stored value, so a read after
-  the write shows whether it took.
+  `STATUS.RUNNING` is 1. The check uses the values before the write, so a single write
+  that sets `EN` and `LOOPBACK` together is honoured. The registers read back their
+  stored value, so a read after the write shows whether it took.
 
 A stopped `BCLK` puts the amplifier of the first integration example in standby, and a
 static `MCLK` puts the converters of the second in power-down: `EN = 0` is the low-power
@@ -169,6 +169,23 @@ or give the IP a gate of its own. Without it the audio stops whenever the bus is
 ---
 
 ## Frame format
+
+<details>
+<summary>New to serial audio? A bit clock, a word clock and data</summary>
+
+A serial audio link carries a stereo stream on three signals: a bit clock (`BCLK`), a
+word clock that says which channel is on the line (`LRCK`, or a short frame-sync pulse),
+and the data (`SD`), one bit per `BCLK`, most significant bit first. Each sample period
+is a *frame* of two *slots*, left and right. The formats differ only in where a sample
+sits in its slot, which level of the word clock means left, and on which clock edge the
+data change; a codec's datasheet names the one it speaks.
+
+</details>
+
+![Animation of a serial audio frame: BCLK, LRCK or the frame-sync pulse, and SD carrying a left and a right 16-bit sample, for I2S, left-justified, right-justified and the DSP modes](anim/i2s_formats.gif "interactive:i2s-formats")
+
+*On the [documentation website](https://arvern-silicon.com/docs/ips/apb_i2s/) this figure is interactive: pick a format or set the
+`FORMAT` bits one by one, and change the samples.*
 
 A frame is two slots, left then right, of 32 bits (`BCLK` = 64 Fs) or 16 bits
 (`BCLK` = 32 Fs). Samples are 16 bits, MSB first. Six fields of the `FORMAT` register
@@ -226,7 +243,7 @@ FIFO of a given depth lasts; an `int16_t` buffer streams with word stores.
   so software fills the FIFO first. If the FIFO is empty at a frame boundary, the frame
   is sent as zeros (silence) and `TX_UNDER` is set. Clearing `TX_ON` finishes the current
   frame, then sends zeros.
-- **Receive.** A frame is received when `CTRL.RX_ON` is set as its first stream bit is
+- **Receive.** A frame is received if `CTRL.RX_ON` is set when its first stream bit is
   captured (half a `BCLK` period plus `RX_DLY + 2` cycles after the frame boundary, one
   `BCLK` period later with `DELAY = 1`); at its end the deserialiser delivers it and a
   word is pushed into the receive FIFO (in mono, every second frame). If the FIFO is full
@@ -248,8 +265,8 @@ FIFO of a given depth lasts; an `int16_t` buffer streams with word stores.
     FIFO is full at the start of the cycle, even if the serialiser takes a word in that
     cycle.
   - `TX_MONO` changes only while `TX_ON` is 0, `RX_MONO` and `RX_MONO_SEL` only while
-    `RX_ON` is 0 (the values before the write; a single write that sets `TX_ON` and
-    `TX_MONO` together is honoured).
+    `RX_ON` is 0. The check uses the values before the write, so a single write that sets
+    `TX_ON` and `TX_MONO` together is honoured.
   - `STATUS.TX_ACTIVE` and `RX_ACTIVE` read 1 while the frame being sent (received) was
     started with `TX_ON` (`RX_ON`) set; after a stop both read 0 once `RUNNING` has
     fallen.
@@ -375,7 +392,7 @@ passes `MDELEG` like any other: the aRVern Debug Module presents Machine mode.
 
 ## Access protection
 
-`MDELEG` at `0x40`, with the layout, encoding and behaviour of
+`MDELEG` sits at `0x40`, with the layout, encoding and behaviour of
 [`apb_periph_example`](../../apb_periph_example/doc/apb_periph_example.md#mdeleg-register-layout):
 `WR_PRIV[1:0]`, `RD_PRIV[3:2]`, `RESP[8]`; a refused access changes nothing (a refused
 `RXDATA` read pops nothing, a refused `TXDATA` write pushes nothing), reads 0 and gets
@@ -386,7 +403,7 @@ passes `MDELEG` like any other: the aRVern Debug Module presents Machine mode.
 ## Shift engine
 
 `apb_i2s_core` is the clock generator, serialiser and deserialiser, with no bus, no FIFO
-and no interrupt; `apb_i2s` adds those. Its interface, all in `clk_i`:
+and no interrupt; `apb_i2s` adds those. Its interface, all in the `clk_i` domain:
 
 | Group | Signals |
 |---|---|
@@ -407,8 +424,7 @@ absent path drives its outputs low and ignores its inputs) and `ASYNC_RST_EN`.
 Every audio output is a flop output and every multiplexer is a flat AND-OR structure,
 so the IP has no long path of its own. Each FIFO has a registered head word, so the read
 path does not grow with the depth (a 256-word FIFO is a 256-to-1 selection feeding only
-the head register). The IP is meant to close timing at the APB clock of the SoC, up to
-about 200 MHz in a current ASIC technology.
+the head register). The IP is meant to close timing at the APB clock of the SoC.
 
 `i2s_mclk_o`, `i2s_bclk_o` and `i2s_lrck_o` are clocks for the devices they drive: the SoC
 constraints declare them as generated clocks of `pclk_i` for the fastest setting the
@@ -432,11 +448,11 @@ the sample rate, sample rates around 8, 16, 32–50 and 88–100 kHz only (not 1
 and enters standby by itself when `BCLK` stops.
 
 **DAC and ADC pair with a shared clock set** (a stereo DAC and a stereo ADC that are both
-clock slaves and need a master clock, such as the Digilent Pmod I2S2): `i2s_mclk_o`,
+clock targets and need a master clock, such as the Digilent Pmod I2S2): `i2s_mclk_o`,
 `i2s_lrck_o` and `i2s_bclk_o` drive both converters' clock inputs (the Pmod has separate
 pins per converter: drive both, or join them on the board), `i2s_sd_o` the DAC's data
 input and `i2s_sd_i` comes from the ADC's data output; `FORMAT` = I2S with 32-bit slots
-(the ADC needs 48 or 64 `BCLK` per frame), `MCLK_EN = 1`, the ADC set as clock slave
+(the ADC needs 48 or 64 `BCLK` per frame), `MCLK_EN = 1`, the ADC set as clock target
 (jumper `JP1` on `SLV`). The ratios both converters accept: 256 and 384 at 4–50 kHz, 512
 and 768 at 42–54 kHz, never 1024. At 33.333 MHz, `MDIV = 1`, `RATIO = 384` gives 43.40 kHz
 inside every range of both converters and of the amplifier above.

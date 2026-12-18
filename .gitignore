@@ -29,9 +29,10 @@ doc/private/
 */synthesis/synopsys/filenames*
 */synthesis/synopsys/clog*
 */synthesis/synopsys/results/*
-*/synthesis/synopsys/results_sweep/*
+*/synthesis/synopsys/results_*/*
 */synthesis/synopsys/submit_syn.tcl
 */synthesis/synopsys/libraries/setup_t*.tcl
+*/synthesis/synopsys/libraries/setup_l*.tcl
 */synthesis/synopsys/libraries/setup_lib_default.tcl
 
 */formal/

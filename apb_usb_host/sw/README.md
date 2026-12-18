@@ -9,7 +9,7 @@ and device information, the report read, software control transfers, and an HID 
 that turns the raw reports of keyboards, mice and gamepads into key events, mouse
 movement and button states.*
 
-The hardware is described in [doc/apb_usb_host.md](../doc/apb_usb_host.md).
+The hardware is described in [doc/apb_usb_host.md](https://arvern-silicon.com/docs/ips/apb_usb_host/).
 
 ---
 
@@ -196,7 +196,7 @@ The `_Static_assert`s of `apb_usb_host_regs.h` check the register offsets at com
 time, and the library builds warning-free with `-Wall -Wextra -Werror -Wpedantic` for
 `rv32ec_zicsr`/`ilp32e` and `rv32imac_zicsr`/`ilp32`. `hid/test` runs the decoder and the
 driver's report path on the host (`make -C sw/hid/test`, with the address and
-undefined-behaviour sanitizers): the SNES pad's captured reports (idle, every button,
+undefined-behaviour sanitisers): the SNES pad's captured reports (idle, every button,
 every direction) against a reference decode of the DragonRise layout, byte-shifted
 reports, keyboard press / release / rollover / overflow, mouse accumulation,
 random reports of every length to every kind, and the driver on a register window in

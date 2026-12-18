@@ -86,8 +86,8 @@ Regenerate with `../bin/cov_const.py cov/dats --write` after an RTL change; `--l
 
 ```json
 [
-{"file":"ahb_apb_bridge.v","at":"/output wire            [2:0] pprot_o/","type":"toggle","sig":"pprot_o[[]1]","why":"constant by construction: tied to a constant in every coverage configuration (default, one, s16, sync_rst, one_sync, s16_sync, word, word_sync), driver at ahb_apb_bridge.v:259"},
-{"file":"ahb_apb_bridge.v","at":"/wire              [2:0] prot/","type":"toggle","sig":"prot[[]1]","why":"constant by construction: tied to a constant in every coverage configuration (default, one, s16, sync_rst, one_sync, s16_sync, word, word_sync), driver at ahb_apb_bridge.v:148"}
+{"file":"ahb_apb_bridge.v","at":"/output wire            [2:0] pprot_o/","type":"toggle","sig":"pprot_o[[]1]","why":"constant by construction: tied to a constant in every coverage configuration (default, one, s16, sync_rst, one_sync, s16_sync, word, word_sync), driver at ahb_apb_bridge.v:264"},
+{"file":"ahb_apb_bridge.v","at":"/wire              [2:0] prot/","type":"toggle","sig":"prot[[]1]","why":"constant by construction: tied to a constant in every coverage configuration (default, one, s16, sync_rst, one_sync, s16_sync, word, word_sync), driver at ahb_apb_bridge.v:152"}
 ]
 ```
 

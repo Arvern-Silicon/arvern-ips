@@ -14,7 +14,7 @@ CAPI=2:
 # for the usage pattern.  Native sim flow is under sim/rtl_sim/.
 # ----------------------------------------------------------------------------
 
-name: arvern:ips:apb_usb_host:1.0.0
+name: arvern:ips:apb_usb_host:1.0.1
 description: APB4 low-speed USB host for one HID device, with hardware enumeration and raw report delivery.
 
 filesets:

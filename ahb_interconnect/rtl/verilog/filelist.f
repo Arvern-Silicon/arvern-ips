@@ -31,3 +31,4 @@ ahb_fused_sram_ctrl.v
 ahb_interconnect_generic.v
 ahb_interconnect_hiperf.v
 ahb_interconnect_fused.v
+ahb_x_split.v

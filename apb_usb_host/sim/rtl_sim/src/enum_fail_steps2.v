@@ -12,7 +12,8 @@
 // File Name          : enum_fail_steps2.v
 // Module Description : A failure at enumeration steps 5, 6, 3, 4 and 1:
 //                      three overlong step-5 data packets, three CRC errors
-//                      on the SET_CONFIGURATION status packet, a STALL of the
+//                      on the SET_CONFIGURATION status packet, three DATA0
+//                      answers to that status IN, a STALL of the
 //                      SET_ADDRESS status stage, a STALL of the first step-4
 //                      data packet, three silent step-1 SETUPs. Each one:
 //                      BACKOFF with STATUS.ERR / STEP of the cause, ATTEMPT 1,
@@ -115,6 +116,11 @@ initial
       // Step 6: three CRC errors on the SET_CONFIGURATION status packet (ERR 2)
       dev.inject_fault(dev.F_CRC, dev.T_IN, 0, 9, -1, dev.ST_STATUS, 0, 3, 0);
       fs2_scenario(1'b1, E_CRC, 4'd6, 3, -1, 1'b1);
+
+      // Step 6: three DATA0 answers to the SET_CONFIGURATION status IN (ERR 3):
+      // a wrong status packet is a transaction error, and the third fails the step
+      dev.inject_fault(dev.F_TOGGLE, dev.T_IN, 0, 9, -1, dev.ST_STATUS, 0, 3, 0);
+      fs2_scenario(1'b1, E_UNEXPECTED, 4'd6, 3, -1, 1'b1);
 
       // Step 3: STALL of the SET_ADDRESS status stage (ERR 4)
       dev.inject_fault(dev.F_STALL, dev.T_IN, 0, 5, -1, dev.ST_STATUS, 0, 1, 0);
